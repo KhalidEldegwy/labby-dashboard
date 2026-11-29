@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.53 (fresh page access, no locked-page flash, instant load from cache) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.54 (owner-only: add drivers to a promoter) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -597,6 +597,7 @@
   .watchlist-item .wgain { font-family: var(--font-mono); color: var(--success); font-size: 11px; }
 
   /* v31.5.51 — highlighted promoter badge */
+.md-on { background: var(--brand) !important; color: #fff !important; border-color: var(--brand) !important; }
   .hl-promoter { display: inline-block; padding: 1px 8px; border-radius: 4px; background: linear-gradient(90deg, #fef3c7, #fde68a); color: #92400e !important; font-weight: 700; border: 1px solid #f59e0b; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hl-promoter { background: rgba(245,158,11,0.22); color: #fcd34d !important; } }
   :root[data-theme="dark"] .hl-promoter { background: rgba(245,158,11,0.22); color: #fcd34d !important; }
@@ -675,7 +676,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.53 · Faster load + access fix</div>
+      <div class="ver" id="footer-ver">v31.5.54 · Add drivers</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -2578,7 +2579,7 @@ function convertFleetRows(headers, rows) {
   const phoneCol = first(['captain_phone','phone','mobile','phone_number']);
   const rejCol   = first(['rejection_reason','reject_reason','rejected_reason','reason']);
   const commentCol = first(['comments','comment','notes']);
-  return rows
+  const built = rows
     .filter(r => r[g('captain_phone')] || r[g('captain_id')])
     .map(r => ({
       lead_source: r[g('lead_source')] || '',
@@ -2603,6 +2604,164 @@ function convertFleetRows(headers, rows) {
       trips_within_3d: Number(r[g('completed_trips_within_3_days')]) || 0,
     }))
     .filter(r => r.acquisition_date && !isNaN(r.acquisition_date.getTime()));
+  return applyManualDrivers(built);   // v31.5.54 — owner-added drivers on top of the sheet rows
+}
+
+/* ============================================================
+   v31.5.54 — Added drivers (owner only). Volt can credit extra drivers to a
+   promoter; they count like his own approved drivers everywhere. Only Volt
+   sees the button and the log. Stored in settings.manualDrivers.
+   ============================================================ */
+const MD_OWNER = 'volt';
+function isMdOwner() { return !!(state.session && String(state.session.username || '').toLowerCase() === MD_OWNER && hasRole('admin')); }
+function mdPhoneKey(p) { const d = String(p || '').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-9) : ''; }
+function mdList() { return Array.isArray(state.payments.manualDrivers) ? state.payments.manualDrivers : []; }
+// Applied on top of the sheet rows (state.rawBase) → state.raw
+function applyManualDrivers(base) {
+  state.rawBase = base;
+  const list = mdList();
+  if (!list.length) return base;
+  const at = new Map();
+  base.forEach((r, i) => { const k = mdPhoneKey(r.phone); if (k && !at.has(k)) at.set(k, i); });
+  const out = base.slice();
+  const cutoffYear = state.payments.modelYearCutoff || 2015;
+  for (const m of list) {
+    const d = new Date((m.date || '') + 'T12:00:00');
+    if (isNaN(d.getTime())) continue;
+    for (const ph of (m.phones || [])) {
+      const k = mdPhoneKey(ph); if (!k) continue;
+      const patch = { lead_source: 'Promoter', recruiter_name: m.promoter, recruiter_id: m.recruiter_id || '', acquisition_date: d };
+      if (at.has(k)) {
+        const i = at.get(k), r = out[i];
+        out[i] = Object.assign({}, r, patch, isPaymentApproved(r) ? {} : { status: 'ASCreated', approval_date: r.approval_date || d });
+      } else {
+        out.push(Object.assign({
+          captain_id: null, captain_name: '', phone: ph,
+          vehicle_service: m.vehicle === 'TAXI' ? 'Taxi' : 'Car', vehicle_type: m.vehicle === 'TAXI' ? 'Taxi' : 'Unknown',
+          vehicle_year: m.vehicle === 'ECO' ? cutoffYear - 1 : (m.vehicle === 'PLUS' ? cutoffYear : null),
+          registration_date: d, documents_completed_date: d, approval_date: d, account_status: '', status: 'ASCreated',
+          rejection_reason: '', comments: '', first_trip_date: null, completed_trips: 0, trips_within_3d: 0,
+        }, patch));
+        at.set(k, out.length - 1);
+      }
+    }
+  }
+  return out;
+}
+function reapplyManualDrivers() {
+  if (!state.rawBase) return;
+  state.raw = applyManualDrivers(state.rawBase);
+  state.refDate = state.raw.reduce((m, x) => x.acquisition_date > m ? x.acquisition_date : m, new Date(0));
+}
+function cycleLabelForDate(d) {
+  const n = getCycleNum(d);
+  return n ? 'P' + String(n).padStart(2, '0') : 'before cycles';
+}
+// Check each phone against the sheet (base rows, before additions)
+function mdCheck(phones, promoter, skipId) {
+  const base = state.rawBase || state.raw || [];
+  const byKey = new Map(); base.forEach(r => { const k = mdPhoneKey(r.phone); if (k && !byKey.has(k)) byKey.set(k, r); });
+  const added = new Map(); mdList().forEach(m => { if (m.id !== skipId) (m.phones || []).forEach(p => added.set(mdPhoneKey(p), m.promoter)); });
+  const seen = new Set();
+  return phones.map(ph => {
+    const k = mdPhoneKey(ph);
+    if (!k) return { ph, ok: false, msg: 'not a phone number' };
+    if (seen.has(k)) return { ph, ok: false, msg: 'twice in this list' };
+    seen.add(k);
+    if (added.has(k)) return { ph, ok: false, msg: 'already added to ' + added.get(k) };
+    const r = byKey.get(k);
+    if (!r) return { ph, ok: true, kind: 'new', msg: 'not in the sheet — will be added as a new approved driver' };
+    const own = channelOf(r) === 'Promoter' && r.recruiter_name && r.recruiter_name !== 'Digital Lead';
+    if (own && r.recruiter_name.trim() === promoter) return { ph, ok: false, msg: 'already counted for him' };
+    if (own) return { ph, ok: false, msg: 'already counted for ' + r.recruiter_name };
+    if (isSupplier(r)) return { ph, ok: false, msg: 'belongs to a supplier' };
+    const st = isPaymentApproved(r) ? 'approved' : (r.status || 'no status') + ' → will count as approved';
+    return { ph, ok: true, kind: 'found', msg: `in the sheet (${channelOf(r)}, ${st})`, name: r.captain_name };
+  });
+}
+async function mdSave(mutator) {
+  // Pull fresh settings so nobody else's changes are overwritten, then save
+  try { const s = await backendGet('settings'); if (s && s.settings && Object.keys(s.settings).length) { normalizeSettingsDates(s.settings); state.payments = Object.assign({}, state.payments, s.settings); } } catch (e) {}
+  const list = mdList().slice();
+  mutator(list);
+  state.payments.manualDrivers = list;
+  await backendPost({ action: 'save_settings', settings: state.payments });
+  state._loadedSettings = JSON.parse(JSON.stringify(state.payments));
+  reapplyManualDrivers();
+}
+function openAddDrivers() {
+  if (!isMdOwner()) return;
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const base = state.rawBase || state.raw || [];
+  const promoters = [...new Set(base.filter(r => channelOf(r) === 'Promoter' && r.recruiter_name && r.recruiter_name !== 'Digital Lead' && !isSupplier(r)).map(r => r.recruiter_name.trim()))].sort((a, b) => a.localeCompare(b));
+  const ridOf = name => (base.find(r => r.recruiter_name && r.recruiter_name.trim() === name && r.recruiter_id) || {}).recruiter_id || '';
+  const today = fmtDate(new Date());
+  let tab = 'add';
+  const draw = () => {
+    const list = mdList().slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    $('pay-modal-mount').innerHTML = `
+    <div class="pay-modal-backdrop" id="md-backdrop"><div class="pay-modal" style="max-width:720px;max-height:92vh;overflow-y:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0">➕ Add drivers to a promoter</h3><button class="btn" id="md-x">✕</button></div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:12px">🔒 Only you see this. Added drivers count as his normal approved drivers — target, tier, payments and every page.</div>
+      <div style="display:flex;gap:6px;margin-bottom:12px"><button class="btn${tab === 'add' ? ' md-on' : ''}" data-mdt="add">Add</button><button class="btn${tab === 'log' ? ' md-on' : ''}" data-mdt="log">🔒 My log (${list.length})</button></div>
+      ${tab === 'add' ? `
+      <div class="filters" style="display:grid;grid-template-columns:1fr 160px;gap:10px">
+        <div class="fitem"><div class="flabel">Promoter</div><input id="md-prom" list="md-proms" placeholder="type a name…" style="width:100%;padding:7px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--fg)"><datalist id="md-proms">${promoters.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
+        <div class="fitem"><div class="flabel">Count on date</div><input type="date" id="md-date" value="${today}" style="width:100%;padding:6px 8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--fg)"><div id="md-cyc" style="font-size:11px;color:var(--brand);margin-top:3px"></div></div>
+      </div>
+      <div class="fitem" style="margin-top:10px"><div class="flabel">Driver phone numbers — one per line</div><textarea id="md-phones" rows="5" style="width:100%;padding:8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-family:var(--font-mono);font-size:12px" placeholder="0944 123 456&#10;+963 933 222 111"></textarea></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+        <div class="fitem"><div class="flabel">Vehicle (only for numbers not in the sheet)</div><select id="md-veh" style="width:100%;padding:7px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--fg)"><option value="ECO">Eco</option><option value="PLUS">Plus</option><option value="TAXI">Taxi</option></select></div>
+        <div class="fitem"><div class="flabel">Reason (for your log)</div><input id="md-reason" style="width:100%;padding:7px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--fg)"></div>
+      </div>
+      <div id="md-check" style="margin-top:12px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn" id="md-chk">🔎 Check numbers</button><button class="btn" id="md-go" style="background:var(--brand);color:#fff;border-color:var(--brand)" disabled>➕ Add & count</button></div>`
+      : `<table class="tbl" style="font-size:12px"><thead><tr><th>Added</th><th>Promoter</th><th>Counted on</th><th class="num">Drivers</th><th>Reason</th><th></th></tr></thead><tbody>
+        ${list.map(m => `<tr><td>${esc(new Date(m.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</td><td class="name">${esc(m.promoter)}</td><td>${esc(m.date)} · ${cycleLabelForDate(new Date(m.date + 'T12:00:00'))}</td>
+          <td class="num" title="${esc((m.phones || []).join('\n'))}">${(m.phones || []).length}</td><td style="color:var(--muted)">${esc(m.reason || '—')}</td><td><button class="btn" data-md-del="${esc(m.id)}" style="color:var(--danger)">Remove</button></td></tr>
+          <tr><td colspan="6" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);padding-top:0">${(m.phones || []).map(esc).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">Nothing added yet</td></tr>'}</tbody></table>`}
+    </div></div>`;
+    const close = () => { $('pay-modal-mount').innerHTML = ''; };
+    $('md-x').onclick = close;
+    $('md-backdrop').addEventListener('click', e => { if (e.target.id === 'md-backdrop') close(); });
+    document.querySelectorAll('[data-mdt]').forEach(b => b.onclick = () => { tab = b.dataset.mdt; draw(); });
+    document.querySelectorAll('[data-md-del]').forEach(b => b.onclick = async () => {
+      if (!confirm('Remove these added drivers? They stop counting for this promoter.')) return;
+      b.disabled = true;
+      try { await mdSave(list2 => { const i = list2.findIndex(x => x.id === b.dataset.mdDel); if (i >= 0) list2.splice(i, 1); }); draw(); renderActive(); }
+      catch (e) { alert('Could not save: ' + e.message); b.disabled = false; }
+    });
+    if (tab !== 'add') return;
+    let checked = null;
+    const showCyc = () => { const v = $('md-date').value; $('md-cyc').textContent = v ? 'Counts in cycle ' + cycleLabelForDate(new Date(v + 'T12:00:00')) : ''; };
+    $('md-date').addEventListener('change', showCyc); showCyc();
+    const invalidate = () => { checked = null; $('md-go').disabled = true; };
+    ['md-prom', 'md-phones', 'md-date'].forEach(id => $(id).addEventListener('input', invalidate));
+    $('md-chk').onclick = () => {
+      const prom = $('md-prom').value.trim();
+      if (!promoters.includes(prom)) { $('md-check').innerHTML = '<div style="color:var(--danger);font-size:12px">Pick a promoter from the list.</div>'; return; }
+      const phones = $('md-phones').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+      if (!phones.length) { $('md-check').innerHTML = '<div style="color:var(--danger);font-size:12px">Paste at least one phone number.</div>'; return; }
+      const res = mdCheck(phones, prom);
+      const good = res.filter(r => r.ok);
+      $('md-check').innerHTML = `<table class="tbl" style="font-size:12px"><thead><tr><th>Phone</th><th>Result</th></tr></thead><tbody>
+        ${res.map(r => `<tr><td style="font-family:var(--font-mono)">${esc(r.ph)}</td><td style="color:${r.ok ? (r.kind === 'new' ? 'var(--warm)' : 'var(--success)') : 'var(--danger)'}">${r.ok ? '✓' : '✕'} ${esc(r.msg)}${r.name ? ' · ' + esc(r.name) : ''}</td></tr>`).join('')}</tbody></table>
+        <div style="font-size:12px;margin-top:6px"><b>${good.length}</b> will be added to <b><bdi>${esc(prom)}</bdi></b>${res.length - good.length ? ` · ${res.length - good.length} skipped` : ''}</div>`;
+      checked = good.length ? { prom, phones: good.map(r => r.ph) } : null;
+      $('md-go').disabled = !checked;
+    };
+    $('md-go').onclick = async () => {
+      if (!checked) return;
+      const btn = $('md-go'); btn.disabled = true; btn.textContent = 'Saving…';
+      const entry = { id: 'md' + Date.now().toString(36), promoter: checked.prom, recruiter_id: ridOf(checked.prom), date: $('md-date').value || today,
+        phones: checked.phones, vehicle: $('md-veh').value, reason: $('md-reason').value.trim(), at: new Date().toISOString(), by: state.session.username };
+      try {
+        await mdSave(list2 => list2.push(entry));
+        tab = 'log'; draw(); renderActive();
+      } catch (e) { alert('Could not save: ' + e.message); btn.disabled = false; btn.textContent = '➕ Add & count'; }
+    };
+  };
+  draw();
 }
 
 function saveBackendConfig(url) {
@@ -3728,6 +3887,7 @@ function renderPage4() {
           <button class="btn" id="pay-report-btn" style="background:var(--brand);color:#fff;border-color:var(--brand)">📄 Generate Report</button>
           <button class="btn" id="pay-today-btn" style="background:var(--success);color:#fff;border-color:var(--success)">📋 Today's Payments</button>
           <button class="btn" id="pay-export-csv">⬇ Export CSV</button>
+          ${isMdOwner() ? '<button class="btn" id="pay-add-drivers" title="Only you see this">➕ Add drivers</button>' : ''}
         </div>
       </div>
       ${rows.length === 0 ? `
@@ -3912,6 +4072,7 @@ function renderPage4() {
   const bulkBonusBtn = $('bulk-bonus-btn');
   if (bulkBonusBtn) bulkBonusBtn.addEventListener('click', () => openBulkBonusModal());
 
+  if ($('pay-add-drivers')) $('pay-add-drivers').addEventListener('click', openAddDrivers);   // v31.5.54
   const reportBtn = $('pay-report-btn');
   if (reportBtn) reportBtn.addEventListener('click', () => openReportModal(allRows));
 
