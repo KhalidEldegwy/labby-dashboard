@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.51 (highlight 5 promoters on Promoters Performance) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.52 (Payment Logs page) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -668,11 +668,12 @@
       <button class="nav-item" data-page="7"><span class="ico">🎯</span><span style="flex:1">Supply Team Performance</span><span class="num" id="nav-lock-7">7</span></button>
       <button class="nav-item" data-page="8"><span class="ico">🏢</span><span style="flex:1">Suppliers</span><span class="num" id="nav-lock-8">8</span></button>
       <button class="nav-item" data-page="9"><span class="ico">🏦</span><span style="flex:1">Treasury Approvals</span><span class="num" id="nav-lock-9">9</span></button>
+      <button class="nav-item" data-page="10"><span class="ico">📒</span><span style="flex:1">Payment Logs</span><span class="num" id="nav-lock-10">10</span></button>
       <button class="nav-item" data-page="5"><span class="ico">⚙️</span><span style="flex:1">Settings</span><span class="num" id="nav-lock-5">5</span></button>
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.51 · Highlighted promoters</div>
+      <div class="ver" id="footer-ver">v31.5.52 · Payment Logs</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -765,6 +766,14 @@
           <p>After the 3-day grace period ends, a cycle enters pending-approval state. Treasury or admin must approve it before payments can flow.</p>
         </div>
         <div id="page-9-content"><div class="loading">Loading…</div></div>
+      </section>
+
+      <section id="page-10" class="page" hidden>
+        <div class="pagetitle">
+          <h2>📒 Payment Logs</h2>
+          <p>Every payment logged — promoters and suppliers — in one place. Filter by period, cycles, person, scheme or who paid, then turn it into a report.</p>
+        </div>
+        <div id="page-10-content"><div class="loading">Loading…</div></div>
       </section>
 
       <div id="pay-modal-mount"></div>
@@ -5336,13 +5345,14 @@ function renderPage5() {
           <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="user-new-pa" value="4" checked> 💰 Payments</label>
           <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="user-new-pa" value="6" checked> 💵 Quick Pay</label>
           <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="user-new-pa" value="7"> 📞 Leads</label>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="user-new-pa" value="10"> 📒 Payment Logs</label>
         </div>
       </div>
       <div class="users-list" style="margin-top:14px;border:1px solid var(--border);border-radius:8px">
         ${state.users.map(u => {
           const paStr = String(u.pageAccess || '1,2,3,4,5');
           const paSet = new Set(paStr.split(',').map(s => s.trim()));
-          const pageLabels = [['1','📊'],['2','🔀'],['3','🏆'],['4','💰'],['6','💵'],['7','📞'],['8','🏢'],['9','🏦']];
+          const pageLabels = [['1','📊'],['2','🔀'],['3','🏆'],['4','💰'],['6','💵'],['7','📞'],['8','🏢'],['9','🏦'],['10','📒']];
           return `
           <div class="user-row" style="grid-template-columns:1fr 95px 95px 1fr auto;align-items:start;gap:10px;padding:12px">
             <div><div class="uname">${u.username}</div><div class="dname">${u.displayName || '—'}</div>
@@ -5734,7 +5744,7 @@ function renderFilterBar() {
   // v31.5.25 — only pages 1/2/3 use the top filter bar; others hide it
   const container = $('filterbar-container');
   if (!container) return;
-  if (['4','5','6','7'].includes(state.activePage)) { container.innerHTML = ''; return; }
+  if (['4','5','6','7','10'].includes(state.activePage)) { container.innerHTML = ''; return; }
   const uniq = (arr) => [...new Set(arr)].filter(Boolean).filter(x => x !== 'NA' && x !== 'Unknown').sort();
   $('filterbar-container').innerHTML = `
     <div class="filterbar">
@@ -7622,6 +7632,345 @@ function openAllHandsReport(ctx) {
 
 
 
+/* ============================================================
+   v31.5.52 — PAGE 10: PAYMENT LOGS (every payment + summaries + reports)
+   ============================================================ */
+function plogState() {
+  if (!state.plog) state.plog = { quick: 'all', from: '', to: '', cycles: [], who: '', name: '', scheme: '', type: '', by: '', tab: 'log', group: 'day', rtype: 'daily', person: '' };
+  return state.plog;
+}
+function plogDayKey(d) { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0') + '-' + String(x.getDate()).padStart(2,'0'); }
+function plogRange(s) {
+  const today = plogDayKey(new Date());
+  const back = n => { const d = new Date(); d.setDate(d.getDate() - n); return plogDayKey(d); };
+  if (s.quick === 'today') return [today, today];
+  if (s.quick === 'yesterday') return [back(1), back(1)];
+  if (s.quick === '7d') return [back(6), today];
+  if (s.quick === '30d') return [back(29), today];
+  if (s.quick === 'mtd') { const d = new Date(); return [plogDayKey(new Date(d.getFullYear(), d.getMonth(), 1)), today]; }
+  if (s.quick === 'custom') return [s.from || '0000-00-00', s.to || '9999-99-99'];
+  return ['0000-00-00', '9999-99-99'];
+}
+function plogAll() {
+  return paymentsOnlyLog().filter(p => p && p.at).map(p => ({
+    ...p, amount: Number(p.amount || 0), who: isSupplierName(p.promoter) ? 'Supplier' : 'Promoter', day: plogDayKey(p.at),
+  })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+function plogFiltered(s, opts) {
+  const [from, to] = plogRange(s);
+  const nm = (s.name || '').trim().toLowerCase();
+  return plogAll().filter(p =>
+    p.day >= from && p.day <= to &&
+    (!s.cycles.length || s.cycles.includes(p.cycle)) &&
+    (!s.who || p.who === s.who) &&
+    (!nm || String(p.promoter || '').toLowerCase().includes(nm)) &&
+    (!s.scheme || p.scheme === s.scheme) &&
+    (!s.type || p.type === s.type) &&
+    (!s.by || (p.paidBy || '—') === s.by) &&
+    (!opts || !opts.person || p.promoter === opts.person));
+}
+// Earned / paid / remaining per recruiter-cycle — same maths as Promoter Payments (page 4)
+function plogBalances() {
+  const rows = computePromoterPayments(state.raw).concat(buildReferralRows());
+  return rows.map(r => { const paid = getPaidForRow(r); return { ...r, paid, remaining: Math.max(0, r.earned - paid) }; });
+}
+function plogPeriodLabel(s) {
+  const [from, to] = plogRange(s);
+  const q = { all: 'All time', today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days', mtd: 'This month' }[s.quick];
+  const dates = q || (from + ' → ' + to);
+  return dates + (s.cycles.length ? ' · Cycles ' + s.cycles.join(', ') : '');
+}
+
+function renderPage10() {
+  const mount = document.getElementById('page-10-content');
+  if (!mount) return;
+  const s = plogState();
+  const money = v => '$' + Number(v || 0).toFixed(2);
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const all = plogAll();
+  const L = plogFiltered(s);
+  const tot = L.reduce((x, p) => x + p.amount, 0);
+  const people = new Set(L.map(p => p.promoter)).size;
+  const allCycles = [...new Set(all.map(p => p.cycle).concat(plogBalances().map(r => r.cycle)).filter(Boolean))].sort();
+  const schemes = [...new Set(all.map(p => p.scheme).filter(Boolean))].sort();
+  const types = [...new Set(all.map(p => p.type).filter(Boolean))].sort();
+  const bys = [...new Set(all.map(p => p.paidBy || '—'))].sort();
+  const names = [...new Set(all.map(p => p.promoter).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // Still owed for the selected cycles (or all)
+  const bal = plogBalances().filter(r => r.isQualified !== false && (!s.cycles.length || s.cycles.includes(r.cycle)));
+  const owed = bal.reduce((x, r) => x + r.remaining, 0);
+  const cyclesForApproval = s.cycles.length ? s.cycles : [...new Set(bal.map(r => r.cycle))];
+  const approvedN = cyclesForApproval.filter(c => typeof isCycleApproved === 'function' && isCycleApproved(c)).length;
+  const byType = {}; L.forEach(p => { byType[p.type || '—'] = (byType[p.type || '—'] || 0) + p.amount; });
+  const topType = Object.entries(byType).sort((a, b) => b[1] - a[1])[0];
+  const fmtAt = iso => { const d = new Date(iso); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }) + ' · ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+  const pill = sc => `<span class="scheme-pill ${sc==='OLD'?'scheme-old':(sc==='REF'?'scheme-ref':(sc==='BON'?'scheme-bon':(sc==='DRV'?'scheme-drv':'scheme-new')))}">${esc(sc || '—')}</span>`;
+  const quickBtn = (q, l) => `<button class="pl-q${s.quick === q ? ' on' : ''}" data-q="${q}">${l}</button>`;
+  const opt = (arr, cur) => arr.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
+
+  // ---- summary
+  const keyFn = { day: p => p.day, name: p => p.promoter, cycle: p => p.cycle || '—', by: p => p.paidBy || '—', type: p => p.type || '—', scheme: p => p.scheme || '—' }[s.group];
+  const grp = new Map();
+  L.forEach(p => { const k = keyFn(p); const o = grp.get(k) || { n: 0, t: 0, ppl: new Set() }; o.n++; o.t += p.amount; o.ppl.add(p.promoter); grp.set(k, o); });
+  const grpRows = [...grp].sort((a, b) => s.group === 'day' || s.group === 'cycle' ? String(b[0]).localeCompare(String(a[0])) : b[1].t - a[1].t);
+  const gmax = Math.max(1, ...grpRows.map(g => g[1].t));
+  const glabel = { day: 'Day', name: 'Promoter', cycle: 'Cycle', by: 'Paid by', type: 'Type', scheme: 'Scheme' }[s.group];
+
+  mount.innerHTML = `
+  <style>
+    .pl-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+    .pl-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+    .pl-f label { display: block; font-size: 10px; color: var(--muted); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 3px; }
+    .pl-f input, .pl-f select, .pl-cyc > summary { font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--fg); min-width: 110px; }
+    .pl-qs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .pl-q, .pl-tab, .pl-g { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; }
+    .pl-q.on, .pl-g.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .pl-cyc { position: relative; } .pl-cyc > summary { list-style: none; cursor: pointer; min-width: 150px; } .pl-cyc > summary::-webkit-details-marker { display: none; }
+    .pl-cyc-box { position: absolute; z-index: 20; top: 100%; left: 0; margin-top: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.15); max-height: 260px; overflow-y: auto; min-width: 180px; }
+    .pl-cyc-box label { display: flex; gap: 6px; align-items: center; padding: 3px 4px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .pl-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+    .pl-tab { border: 0; border-radius: 0; border-bottom: 3px solid transparent; font-weight: 600; color: var(--muted); padding: 9px 14px; background: none; }
+    .pl-tab.on { color: var(--brand); border-bottom-color: var(--brand); }
+    .pl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .pl-head h3 { margin: 0; font-size: 14px; }
+    .pl-btn { font: inherit; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; }
+    .pl-btn.pri { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .pl-bar { height: 8px; border-radius: 4px; background: var(--brand); opacity: .75; }
+    .pl-rt { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    @media (max-width: 900px) { .pl-rt { grid-template-columns: 1fr 1fr; } }
+    .pl-rt label { display: block; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
+    .pl-rt label.on { border-color: var(--brand); background: var(--brand-tint); }
+    .pl-rt b { display: block; font-size: 13px; } .pl-rt small { color: var(--muted); font-size: 11px; }
+    .pl-rt input { display: none; }
+    tr.pl-row { cursor: pointer; } tr.pl-row:hover td { background: var(--surface-2); }
+  </style>
+
+  <div class="pl-card">
+    <div class="pl-filters">
+      <div class="pl-f"><label>Period</label><div class="pl-qs">
+        ${quickBtn('today','Today')}${quickBtn('yesterday','Yesterday')}${quickBtn('7d','7 days')}${quickBtn('30d','30 days')}${quickBtn('mtd','This month')}${quickBtn('all','All')}</div></div>
+      <div class="pl-f"><label>From</label><input type="date" id="pl-from" value="${esc(s.quick === 'custom' ? s.from : '')}"></div>
+      <div class="pl-f"><label>To</label><input type="date" id="pl-to" value="${esc(s.quick === 'custom' ? s.to : '')}"></div>
+      <div class="pl-f"><label>Cycles</label>
+        <details class="pl-cyc" id="pl-cyc"><summary>${s.cycles.length ? esc(s.cycles.join(', ')) : 'All cycles'} ▾</summary>
+          <div class="pl-cyc-box">
+            <label><input type="checkbox" id="pl-cyc-all" ${s.cycles.length ? '' : 'checked'}> <b>All cycles</b></label>
+            ${allCycles.map(c => `<label><input type="checkbox" class="pl-cyc-cb" value="${esc(c)}" ${s.cycles.includes(c) ? 'checked' : ''}> ${esc(c)}${typeof isCycleApproved === 'function' && isCycleApproved(c) ? ' <span style="color:var(--success)">✓</span>' : ''}</label>`).join('')}
+          </div></details></div>
+      <div class="pl-f"><label>Who</label><select id="pl-who"><option value="">All</option>${opt(['Promoter','Supplier'], s.who)}</select></div>
+      <div class="pl-f"><label>Name</label><input id="pl-name" list="pl-names" placeholder="search…" value="${esc(s.name)}"><datalist id="pl-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+      <div class="pl-f"><label>Scheme</label><select id="pl-scheme"><option value="">All</option>${opt(schemes, s.scheme)}</select></div>
+      <div class="pl-f"><label>Type</label><select id="pl-type"><option value="">All</option>${opt(types, s.type)}</select></div>
+      <div class="pl-f"><label>Paid by</label><select id="pl-by"><option value="">All</option>${opt(bys, s.by)}</select></div>
+      <div class="pl-f"><button class="pl-btn" id="pl-reset">↺ Reset</button></div>
+    </div>
+  </div>
+
+  <section class="kpis" style="grid-template-columns: repeat(5, 1fr);">
+    <div class="kpi success"><div class="klabel">💵 Total paid</div><div class="kvalue">${money(tot)}</div><div class="kdelta flat">${L.length} payment${L.length === 1 ? '' : 's'}</div></div>
+    <div class="kpi"><div class="klabel">👥 People paid</div><div class="kvalue">${fmt(people)}</div><div class="kdelta flat">promoters + suppliers</div></div>
+    <div class="kpi"><div class="klabel">🧾 Biggest type</div><div class="kvalue" style="font-size:18px">${topType ? esc(topType[0]) : '—'}</div><div class="kdelta flat">${topType ? money(topType[1]) + ' · ' + (tot ? Math.round(topType[1] / tot * 100) : 0) + '%' : 'no payments'}</div></div>
+    <div class="kpi warm"><div class="klabel">⏳ Still owed</div><div class="kvalue">${money(owed)}</div><div class="kdelta flat">${s.cycles.length ? 'selected cycles' : 'all cycles'} · not paid yet</div></div>
+    <div class="kpi purple"><div class="klabel">🏦 Treasury approved</div><div class="kvalue">${approvedN} / ${cyclesForApproval.length}</div><div class="kdelta flat">cycles approved</div></div>
+  </section>
+
+  <div class="pl-tabs">
+    <button class="pl-tab${s.tab === 'log' ? ' on' : ''}" data-tab="log">📜 Logs</button>
+    <button class="pl-tab${s.tab === 'sum' ? ' on' : ''}" data-tab="sum">📊 Summary</button>
+    <button class="pl-tab${s.tab === 'rep' ? ' on' : ''}" data-tab="rep">🧾 Reports</button>
+  </div>
+
+  ${s.tab === 'log' ? `
+  <div class="pl-card">
+    <div class="pl-head"><h3>Payments <span style="color:var(--muted);font-weight:400;font-size:12px">· ${L.length} rows · ${esc(plogPeriodLabel(s))}</span></h3>
+      <div style="display:flex;gap:6px"><button class="pl-btn" id="pl-csv">⬇ CSV</button><button class="pl-btn pri" id="pl-to-rep">🧾 Make report</button></div></div>
+    <div style="overflow-x:auto;max-height:620px;overflow-y:auto">
+    <table class="tbl" style="font-size:12px">
+      <thead><tr><th>Date · time</th><th>Name</th><th>Who</th><th>Cycle</th><th>Scheme</th><th class="num">Amount</th><th>Type</th><th>Paid by</th><th>Note</th></tr></thead>
+      <tbody>${L.length ? L.slice(0, 1000).map(p => `<tr class="pl-row" data-person="${esc(p.promoter)}">
+        <td style="white-space:nowrap">${fmtAt(p.at)}</td><td class="name">${esc(p.promoter)}</td><td>${p.who === 'Supplier' ? '🏢 Supplier' : '👤 Promoter'}</td>
+        <td style="font-family:var(--font-mono)">${esc(p.cycle || '—')}</td><td>${pill(p.scheme)}</td>
+        <td class="num" style="font-weight:700;color:var(--success)">${money(p.amount)}</td><td>${esc(p.type || '—')}</td><td>${esc(p.paidBy || '—')}</td>
+        <td style="color:var(--muted)">${esc(p.note || '—')}</td></tr>`).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">No payments match these filters.</td></tr>'}
+      ${L.length ? `<tr style="background:var(--brand-tint);font-weight:700"><td colspan="5" style="text-align:right">TOTAL</td><td class="num">${money(tot)}</td><td colspan="3"></td></tr>` : ''}</tbody>
+    </table></div>
+    ${L.length > 1000 ? '<div style="font-size:11px;color:var(--muted);margin-top:6px">Showing the newest 1000 rows — the CSV has all of them.</div>' : ''}
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">Click a row to open that person's statement. Treasury approvals are not payments, so they are not listed here.</div>
+  </div>` : ''}
+
+  ${s.tab === 'sum' ? `
+  <div class="pl-card">
+    <div class="pl-head"><h3>Summary by ${glabel.toLowerCase()}</h3>
+      <div class="pl-qs">${[['day','By day'],['name','By promoter'],['cycle','By cycle'],['scheme','By scheme'],['type','By type'],['by','By paid by']].map(([g, l]) => `<button class="pl-g${s.group === g ? ' on' : ''}" data-g="${g}">${l}</button>`).join('')}</div></div>
+    <div style="overflow-x:auto"><table class="tbl" style="font-size:12px">
+      <thead><tr><th>${glabel}</th><th class="num">Payments</th><th class="num">People</th><th class="num">Total</th><th style="width:30%"></th></tr></thead>
+      <tbody>${grpRows.map(([k, o]) => `<tr><td class="name">${esc(k)}</td><td class="num">${o.n}</td><td class="num">${o.ppl.size}</td><td class="num" style="font-weight:700">${money(o.t)}</td><td><div class="pl-bar" style="width:${(o.t / gmax * 100).toFixed(1)}%"></div></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No payments match these filters.</td></tr>'}
+      ${grpRows.length ? `<tr style="background:var(--brand-tint);font-weight:700"><td>TOTAL</td><td class="num">${L.length}</td><td class="num">${people}</td><td class="num">${money(tot)}</td><td></td></tr>` : ''}</tbody>
+    </table></div>
+  </div>` : ''}
+
+  ${s.tab === 'rep' ? `
+  <div class="pl-card">
+    <div class="pl-head"><h3>1 · Pick a report</h3><span style="font-size:11px;color:var(--muted)">Uses the filters above: ${esc(plogPeriodLabel(s))}</span></div>
+    <div class="pl-rt">
+      ${[['daily','📅 Payout report','Every payment in the period, with totals by type and paid-by.'],
+         ['cycle','🔁 Cycle report','Earned vs paid vs still owed per recruiter, for the chosen cycles.'],
+         ['person','👤 Promoter statement','One person: every payment + what is still owed. Good to send him.'],
+         ['treasury','🏦 Treasury report','Money out grouped by who paid, type and day — for finance.']].map(([k, t, d]) =>
+        `<label class="${s.rtype === k ? 'on' : ''}"><input type="radio" name="pl-rt" value="${k}" ${s.rtype === k ? 'checked' : ''}><b>${t}</b><small>${d}</small></label>`).join('')}
+    </div>
+    ${s.rtype === 'person' ? `<div class="pl-f" style="margin-top:12px"><label>Promoter</label><select id="pl-person"><option value="">— choose —</option>${opt(names, s.person)}</select></div>` : ''}
+    <div style="margin-top:14px;display:flex;gap:8px"><button class="pl-btn pri" id="pl-open-rep">🧾 Open report</button>
+      <span style="font-size:11px;color:var(--muted);align-self:center">In the report: Print / PDF, Image, CSV or WhatsApp text.</span></div>
+  </div>` : ''}
+  `;
+
+  // ---- bind
+  const rerender = () => renderPage10();
+  mount.querySelectorAll('.pl-q').forEach(b => b.addEventListener('click', () => { s.quick = b.dataset.q; s.from = s.to = ''; rerender(); }));
+  const dateCh = () => { const f = $('pl-from').value, t = $('pl-to').value; if (f || t) { s.quick = 'custom'; s.from = f; s.to = t; } else s.quick = 'all'; rerender(); };
+  $('pl-from').addEventListener('change', dateCh); $('pl-to').addEventListener('change', dateCh);
+  $('pl-cyc-all').addEventListener('change', () => { s.cycles = []; rerender(); setTimeout(() => { const d = $('pl-cyc'); if (d) d.open = true; }, 0); });
+  mount.querySelectorAll('.pl-cyc-cb').forEach(cb => cb.addEventListener('change', () => {
+    s.cycles = [...mount.querySelectorAll('.pl-cyc-cb:checked')].map(x => x.value);
+    rerender(); setTimeout(() => { const d = $('pl-cyc'); if (d) d.open = true; }, 0);
+  }));
+  [['pl-who','who'],['pl-scheme','scheme'],['pl-type','type'],['pl-by','by']].forEach(([id, k]) => $(id).addEventListener('change', e => { s[k] = e.target.value; rerender(); }));
+  let nameT; $('pl-name').addEventListener('input', e => { clearTimeout(nameT); nameT = setTimeout(() => { s.name = e.target.value; rerender(); const n = $('pl-name'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 350); });
+  $('pl-reset').addEventListener('click', () => { state.plog = null; const t = s.tab; plogState().tab = t; rerender(); });
+  mount.querySelectorAll('.pl-tab').forEach(b => b.addEventListener('click', () => { s.tab = b.dataset.tab; rerender(); }));
+  mount.querySelectorAll('.pl-g').forEach(b => b.addEventListener('click', () => { s.group = b.dataset.g; rerender(); }));
+  mount.querySelectorAll('input[name=pl-rt]').forEach(r => r.addEventListener('change', () => { s.rtype = r.value; rerender(); }));
+  if ($('pl-person')) $('pl-person').addEventListener('change', e => { s.person = e.target.value; });
+  if ($('pl-to-rep')) $('pl-to-rep').addEventListener('click', () => { s.tab = 'rep'; rerender(); });
+  if ($('pl-open-rep')) $('pl-open-rep').addEventListener('click', () => openPlogReport());
+  mount.querySelectorAll('tr.pl-row').forEach(tr => tr.addEventListener('click', () => { s.rtype = 'person'; s.person = tr.dataset.person; openPlogReport(); }));
+  if ($('pl-csv')) $('pl-csv').addEventListener('click', () => plogCsv(L.map(p => [p.at, p.promoter, p.who, p.cycle || '', p.scheme || '', p.amount.toFixed(2), p.type || '', p.paidBy || '', p.note || '']),
+    ['Date','Name','Who','Cycle','Scheme','Amount','Type','Paid by','Note'], 'labby-payment-log'));
+}
+
+function plogCsv(rows, head, name) {
+  const q = v => { const x = String(v == null ? '' : v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+  const csv = [head].concat(rows).map(r => r.map(q).join(',')).join('\n');
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '-' + plogDayKey(new Date()) + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+function openPlogReport() {
+  const s = plogState();
+  const money = v => '$' + Number(v || 0).toFixed(2);
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  if (s.rtype === 'person' && !s.person) { alert('Choose a promoter first.'); return; }
+  const L = plogFiltered(s, s.rtype === 'person' ? { person: s.person } : null);
+  const tot = L.reduce((x, p) => x + p.amount, 0);
+  const prepBy = (state.session && state.session.displayName) || '';
+  const now = new Date();
+  const period = plogPeriodLabel(s);
+  const sumBy = (arr, f) => { const m = new Map(); arr.forEach(p => { const k = f(p) || '—'; const o = m.get(k) || { n: 0, t: 0 }; o.n++; o.t += p.amount; m.set(k, o); }); return [...m].sort((a, b) => b[1].t - a[1].t); };
+  const sumBox = (title, rows) => `<div class="rbox"><h3>${title}</h3>${rows.map(([k, o]) => `<div class="rkv"><div class="k">${esc(k)} <span style="color:#9b8fb0">· ${o.n}</span></div><div class="v">${money(o.t)}</div></div>`).join('') || '<div class="rkv"><div class="k">—</div></div>'}</div>`;
+  const payTable = arr => `<table class="rtbl"><thead><tr><th>#</th><th>Date</th><th>Name</th><th>Cycle</th><th>Scheme</th><th>Type</th><th>Paid by</th><th class="num">Amount</th><th>Note</th></tr></thead><tbody>
+    ${arr.map((p, i) => `<tr><td>${i + 1}</td><td>${new Date(p.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="name">${esc(p.promoter)}</td><td>${esc(p.cycle || '')}</td><td>${esc(p.scheme || '')}</td><td>${esc(p.type || '')}</td><td>${esc(p.paidBy || '—')}</td><td class="num">${money(p.amount)}</td><td style="color:#6b7280">${esc(p.note || '')}</td></tr>`).join('')}
+    <tr class="rt-total"><td colspan="7" style="text-align:right">TOTAL</td><td class="num">${money(tot)}</td><td></td></tr></tbody></table>`;
+
+  let title, body, csvHead, csvRows, wa;
+  if (s.rtype === 'daily' || s.rtype === 'person') {
+    let owedHtml = '', owedAmt = 0;
+    if (s.rtype === 'person') {
+      const bal = plogBalances().filter(r => r.promoter === s.person && (!s.cycles.length || s.cycles.includes(r.cycle)) && (r.earned > 0.001 || r.paid > 0.001));
+      owedAmt = bal.reduce((x, r) => x + r.remaining, 0);
+      owedHtml = bal.length ? `<div class="rbox"><h3>Balance by cycle</h3><table class="rtbl"><thead><tr><th>Cycle</th><th>Scheme</th><th class="num">Approved</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Still owed</th></tr></thead><tbody>
+        ${bal.map(r => `<tr><td>${esc(r.cycle)}</td><td>${esc(r.scheme)}</td><td class="num">${r.approvedCount || 0}</td><td class="num">${money(r.earned)}</td><td class="num">${money(r.paid)}</td><td class="num" style="color:#581189;font-weight:700">${money(r.remaining)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    }
+    title = s.rtype === 'person' ? 'Promoter statement — ' + s.person : 'Payout report';
+    body = `<div class="rtotal"><div><div class="lbl">Total paid</div><div style="font-size:11px;opacity:.85">${L.length} payments · ${new Set(L.map(p => p.promoter)).size} people</div></div><div class="amt">${money(tot)}</div></div>
+      ${s.rtype === 'person' ? `<div class="rtotal" style="background:#fff;color:#581189;border:2px solid #581189"><div class="lbl">Still owed</div><div class="amt">${money(owedAmt)}</div></div>${owedHtml}`
+        : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${sumBox('By type', sumBy(L, p => p.type))}${sumBox('By paid by', sumBy(L, p => p.paidBy))}</div>`}
+      <div class="rbox"><h3>Payments</h3>${payTable(L)}</div>`;
+    csvHead = ['Date','Name','Cycle','Scheme','Type','Paid by','Amount','Note'];
+    csvRows = L.map(p => [p.at, p.promoter, p.cycle || '', p.scheme || '', p.type || '', p.paidBy || '', p.amount.toFixed(2), p.note || '']);
+    wa = '🧾 ' + title + '\n📅 ' + period + '\n💵 Total paid: ' + money(tot) + ' (' + L.length + ' payments)\n' + (s.rtype === 'person' ? '⏳ Still owed: ' + money(owedAmt) + '\n' : '') + '\n' +
+      L.slice(0, 60).map(p => '• ' + plogDayKey(p.at).slice(5) + ' · ' + p.promoter + ' · ' + (p.cycle || '') + ' · ' + money(p.amount)).join('\n') + (L.length > 60 ? '\n… +' + (L.length - 60) + ' more' : '');
+  } else if (s.rtype === 'cycle') {
+    const bal = plogBalances().filter(r => (!s.cycles.length || s.cycles.includes(r.cycle)) && (r.earned > 0.001 || r.paid > 0.001)
+      && (!s.who || (isSupplierName(r.promoter) ? 'Supplier' : 'Promoter') === s.who) && (!s.scheme || r.scheme === s.scheme)
+      && (!s.name || String(r.promoter || '').toLowerCase().includes(s.name.trim().toLowerCase())))
+      .sort((a, b) => String(a.cycle).localeCompare(String(b.cycle)) || b.remaining - a.remaining);
+    const E = bal.reduce((x, r) => x + r.earned, 0), P = bal.reduce((x, r) => x + r.paid, 0), R = bal.reduce((x, r) => x + r.remaining, 0);
+    const cyc = [...new Set(bal.map(r => r.cycle))];
+    title = 'Cycle report — ' + (s.cycles.length ? s.cycles.join(', ') : 'all cycles');
+    body = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">
+        <div class="rtotal" style="margin:0"><div class="lbl">Earned</div><div class="amt" style="font-size:18px">${money(E)}</div></div>
+        <div class="rtotal" style="margin:0;background:#15803d"><div class="lbl">Paid</div><div class="amt" style="font-size:18px">${money(P)}</div></div>
+        <div class="rtotal" style="margin:0;background:#b45309"><div class="lbl">Still owed</div><div class="amt" style="font-size:18px">${money(R)}</div></div></div>
+      <div class="rbox"><h3>Treasury approval</h3>${cyc.map(c => { const a = typeof cycleApprovalInfo === 'function' ? cycleApprovalInfo(c) : null;
+        return `<div class="rkv"><div class="k">${esc(c)}</div><div class="v">${a ? '✅ Approved' + (a.byName ? ' by ' + esc(a.byName) : '') : '⏳ Not approved yet'}</div></div>`; }).join('')}</div>
+      <div class="rbox"><h3>Per recruiter</h3><table class="rtbl"><thead><tr><th>#</th><th>Recruiter</th><th>Cycle</th><th>Scheme</th><th class="num">Approved</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Still owed</th></tr></thead><tbody>
+        ${bal.map((r, i) => `<tr><td>${i + 1}</td><td class="name">${esc(r.promoter)}</td><td>${esc(r.cycle)}</td><td>${esc(r.scheme)}</td><td class="num">${r.approvedCount || 0}</td><td class="num">${money(r.earned)}</td><td class="num">${money(r.paid)}</td><td class="num" style="color:#581189;font-weight:700">${money(r.remaining)}</td></tr>`).join('')}
+        <tr class="rt-total"><td colspan="5" style="text-align:right">TOTAL</td><td class="num">${money(E)}</td><td class="num">${money(P)}</td><td class="num">${money(R)}</td></tr></tbody></table></div>`;
+    csvHead = ['Recruiter','Cycle','Scheme','Approved','Earned','Paid','Still owed'];
+    csvRows = bal.map(r => [r.promoter, r.cycle, r.scheme, r.approvedCount || 0, r.earned.toFixed(2), r.paid.toFixed(2), r.remaining.toFixed(2)]);
+    wa = '🔁 ' + title + '\n💵 Earned: ' + money(E) + '\n✅ Paid: ' + money(P) + '\n⏳ Still owed: ' + money(R) + '\n\n' +
+      bal.filter(r => r.remaining > 0.001).slice(0, 60).map(r => '• ' + r.promoter + ' · ' + r.cycle + ' · owed ' + money(r.remaining)).join('\n');
+  } else {
+    title = 'Treasury report';
+    const byDay = sumBy(L, p => plogDayKey(p.at)).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+    body = `<div class="rtotal"><div><div class="lbl">Money out</div><div style="font-size:11px;opacity:.85">${L.length} payments</div></div><div class="amt">${money(tot)}</div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${sumBox('By paid by', sumBy(L, p => p.paidBy))}${sumBox('By type', sumBy(L, p => p.type))}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${sumBox('By cycle', sumBy(L, p => p.cycle))}${sumBox('By scheme', sumBy(L, p => p.scheme))}</div>
+      ${sumBox('By day', byDay)}`;
+    csvHead = ['Group','Key','Payments','Total'];
+    csvRows = [].concat(
+      sumBy(L, p => p.paidBy).map(([k, o]) => ['Paid by', k, o.n, o.t.toFixed(2)]),
+      sumBy(L, p => p.type).map(([k, o]) => ['Type', k, o.n, o.t.toFixed(2)]),
+      sumBy(L, p => p.cycle).map(([k, o]) => ['Cycle', k, o.n, o.t.toFixed(2)]),
+      byDay.map(([k, o]) => ['Day', k, o.n, o.t.toFixed(2)]));
+    wa = '🏦 ' + title + '\n📅 ' + period + '\n💵 Money out: ' + money(tot) + ' (' + L.length + ' payments)\n\nBy paid by:\n' +
+      sumBy(L, p => p.paidBy).map(([k, o]) => '• ' + k + ': ' + money(o.t)).join('\n') + '\n\nBy type:\n' + sumBy(L, p => p.type).map(([k, o]) => '• ' + k + ': ' + money(o.t)).join('\n');
+  }
+
+  $('pay-modal-mount').innerHTML = `
+    <div class="pay-modal-backdrop" id="pay-backdrop">
+      <div class="pay-modal" style="max-width:1000px;max-height:92vh;overflow-y:auto;padding:0">
+        <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;padding:12px 16px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:2">
+          <button class="pl-btn pri" id="plr-print">🖨 Print / PDF</button><button class="pl-btn" id="plr-png">🖼 Image</button>
+          <button class="pl-btn" id="plr-csv">⬇ CSV</button><button class="pl-btn" id="plr-wa">💬 Copy WhatsApp text</button><button class="pl-btn" id="plr-close">✕ Close</button>
+        </div>
+        <div class="report-doc" id="plr-doc">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #581189;padding-bottom:10px;margin-bottom:16px">
+            <div><div style="font-weight:900;color:#581189;font-size:22px;letter-spacing:-.5px">labby</div><h1>${esc(title)}</h1>
+              <div class="rsub">${esc(period)} · Prepared by ${esc(prepBy)} · ${now.toLocaleString('en-GB')}</div></div>
+            <div class="rsub" style="text-align:right;margin:0">Syria · Driver Operations</div>
+          </div>
+          ${L.length || s.rtype === 'cycle' ? body : '<div class="rbox" style="text-align:center;color:#9b8fb0;padding:30px">No payments match these filters.</div>'}
+          <div class="rsig" style="grid-template-columns:1fr 1fr 1fr">
+            <div class="box"><div class="lbl">Prepared by</div><div class="val" contenteditable="true">${esc(prepBy)}</div></div>
+            <div class="box"><div class="lbl">Approved (Treasury)</div><div class="val" contenteditable="true"></div></div>
+            <div class="box"><div class="lbl">${s.rtype === 'person' ? 'Received by' : 'Date'}</div><div class="val" contenteditable="true">${s.rtype === 'person' ? '' : now.toLocaleDateString('en-GB')}</div></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  const close = () => { $('pay-modal-mount').innerHTML = ''; };
+  $('plr-close').addEventListener('click', close);
+  $('pay-backdrop').addEventListener('click', e => { if (e.target.id === 'pay-backdrop') close(); });
+  $('plr-print').addEventListener('click', () => window.print());
+  $('plr-csv').addEventListener('click', () => plogCsv(csvRows, csvHead, 'labby-' + s.rtype + '-report'));
+  $('plr-wa').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(wa); $('plr-wa').textContent = '✓ Copied'; }
+    catch (e) { window.prompt('Copy this text:', wa); }
+  });
+  $('plr-png').addEventListener('click', async () => {
+    const btn = $('plr-png'); btn.disabled = true; btn.textContent = '⏳ Rendering…';
+    try {
+      if (!window.html2canvas) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'; sc.onload = res; sc.onerror = () => rej(new Error('could not load html2canvas')); document.head.appendChild(sc); });
+      const canvas = await window.html2canvas($('plr-doc'), { backgroundColor: '#ffffff', scale: 2 });
+      canvas.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'labby-' + s.rtype + '-report-' + plogDayKey(new Date()) + '.png'; document.body.appendChild(a); a.click(); document.body.removeChild(a); }, 'image/png');
+    } catch (err) { alert('Image failed: ' + err.message + '\nUse Print / PDF instead.'); }
+    btn.disabled = false; btn.textContent = '🖼 Image';
+  });
+}
+
 function renderActive() {
   enforcePageAccess(); // v31.5.23 — hard gate
   if (state.activePage === '1') renderPage1();
@@ -7633,6 +7982,7 @@ function renderActive() {
   else if (state.activePage === '7') renderPage7();
   else if (state.activePage === '8') renderPage8();
   else if (state.activePage === '9') renderPage9();
+  else if (state.activePage === '10') renderPage10();
   const maxUpd = state.raw.reduce((m, r) => {
     const d = r.approval_date || r.registration_date || r.acquisition_date;
     return d && d > m ? d : m;
@@ -7708,6 +8058,8 @@ function hasPageAccess(p) {
   if (p === '5') return false;                       // settings is admin-only
   // v31.5.38 — Treasury Approvals page (9) is admin + treasury only
   if (p === '9') return state.session.role === 'treasury';
+  // v31.5.52 — Payment Logs (10): treasury always; others by page access
+  if (p === '10' && state.session.role === 'treasury') return true;
   const access = (state.session.pageAccess || '1,2,3,4,5').split(',').map(x => x.trim());
   return access.indexOf(String(p)) !== -1;
 }
@@ -7721,7 +8073,7 @@ function pageIsLocked(p) {
 function enforcePageAccess() {
   if (!state.session) return;
   if (hasPageAccess(state.activePage)) return;
-  const firstAllowed = ['1','2','3','4','5','6','7','8','9'].find(p => hasPageAccess(p));
+  const firstAllowed = ['1','2','3','4','5','6','7','8','9','10'].find(p => hasPageAccess(p));
   if (firstAllowed) {
     state.activePage = firstAllowed;
     document.querySelectorAll('.sidebar-nav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === firstAllowed));
