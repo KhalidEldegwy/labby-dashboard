@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.52 (Payment Logs page) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.53 (fresh page access, no locked-page flash, instant load from cache) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -101,6 +101,8 @@
   .sidebar-brand .sub { font-size: 10px; color: var(--sidebar-muted); margin-top: 2px; letter-spacing: 0.03em; text-transform: uppercase; }
   .sidebar-nav { padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
   .sidebar-nav .nav-label { font-size: 10px; color: var(--sidebar-muted); text-transform: uppercase; letter-spacing: 0.08em; padding: 10px 12px 6px; }
+  /* v31.5.53 — nav stays hidden until the user's page access is applied (no flash of locked pages) */
+  body:not(.nav-ready) .sidebar-nav .nav-item[data-page] { visibility: hidden; }
   .sidebar-nav .nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; color: var(--sidebar-muted); font-size: 13px; font-weight: 500; border-radius: 8px; cursor: pointer; background: none; border: none; font-family: var(--font-sans); text-align: left; width: 100%; position: relative; transition: background 0.12s, color 0.12s; }
   .sidebar-nav .nav-item:hover { background: rgba(255,255,255,0.06); color: #fff; }
   .sidebar-nav .nav-item.active { background: var(--sidebar-active); color: #fff; }
@@ -673,7 +675,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.52 · Payment Logs</div>
+      <div class="ver" id="footer-ver">v31.5.53 · Faster load + access fix</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -2424,6 +2426,7 @@ function logout(reason) {
   state.session = null;
   localStorage.removeItem('labby_session');
   sessionStorage.removeItem('labby_session');
+  try { indexedDB.deleteDatabase(_CACHE_DB); } catch (e) {}   // v31.5.53 — don't keep data on a logged-out device
   showLoginScreen(reason);
 }
 
@@ -2475,6 +2478,55 @@ function normalizeSettingsDates(settings) {
   return settings;
 }
 
+/* v31.5.53 — local cache: show the last data instantly on refresh, then update from the backend */
+const _CACHE_DB = 'labby_cache_v1';
+function _idb() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('no indexedDB'));
+    const q = indexedDB.open(_CACHE_DB, 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('kv');
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  });
+}
+async function cacheSet(key, val) {
+  try { const db = await _idb(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(val, key); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch (e) { /* cache is best-effort */ }
+}
+async function cacheGet(key) {
+  try { const db = await _idb(); return await new Promise((res, rej) => { const q = db.transaction('kv', 'readonly').objectStore('kv').get(key); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch (e) { return null; }
+}
+function applyAllResponse(r) {
+  if (r.log) state.paymentLog = r.log;
+  if (r.referrals) state.referrals = r.referrals;
+  if (r.locks) state.locks = r.locks;
+  if (r.settings && Object.keys(r.settings).length > 0) {
+    normalizeSettingsDates(r.settings);
+    state.payments = Object.assign({}, state.payments, r.settings);
+    state._loadedSettings = JSON.parse(JSON.stringify(state.payments));
+  }
+  if (r.fleet && r.fleet.headers && r.fleet.rows) {
+    state.raw = convertFleetRows(r.fleet.headers, r.fleet.rows);
+    state.refDate = state.raw.reduce((m, x) => x.acquisition_date > m ? x.acquisition_date : m, new Date(0));
+  }
+}
+// v31.5.53 — page access was frozen at login, so access given later only showed after logout/login.
+// Re-check the user's role + page access from the backend on every page load.
+async function refreshSessionAccess() {
+  if (!state.session || !state.backend.url) return false;
+  try {
+    const res = await fetchWithTimeout(state.backend.url, { method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'login', username: state.session.username, password: state.session.password }) });
+    const json = normalizeBackendJson(await res.json());
+    if (!json.ok || !json.user) return false;
+    const before = state.session.role + '|' + state.session.pageAccess;
+    state.session.role = json.user.role || state.session.role;
+    state.session.displayName = json.user.displayName || state.session.displayName;
+    state.session.pageAccess = json.user.pageAccess || state.session.pageAccess;
+    localStorage.setItem('labby_session', JSON.stringify(state.session));
+    return before !== state.session.role + '|' + state.session.pageAccess;
+  } catch (e) { return false; }
+}
+
 async function syncFromBackend() {
   if (!hasAuth()) {
     state.backend.connected = false;
@@ -2482,6 +2534,7 @@ async function syncFromBackend() {
   }
   try {
     const r = await backendGet('all');
+    cacheSet('all', { at: Date.now(), r: { log: r.log, referrals: r.referrals, settings: r.settings, fleet: r.fleet } });  // v31.5.53
     if (r.log) state.paymentLog = r.log;
     if (r.referrals) state.referrals = r.referrals;
     if (r.locks) state.locks = r.locks;  // v31.3
@@ -8036,6 +8089,7 @@ setInterval(updateFetchChip, 1000);
 
 /* v30/v31.5.3 — Role + per-user page access */
 function updateLockIcons() {
+  document.body.classList.add('nav-ready');
   // Show/hide nav items based on page access
   document.querySelectorAll('.sidebar-nav .nav-item[data-page]').forEach(btn => {
     const p = btn.dataset.page;
@@ -8299,6 +8353,22 @@ $('refresh-btn').addEventListener('click', () => refreshData({ manual: true }));
     updateLockIcons();
     return;
   }
+  updateLockIcons();   // v31.5.53 — apply this user's page access right away
+  enforcePageAccess();
+  // v31.5.53 — re-check page access in the background (access given after login shows without logout)
+  refreshSessionAccess().then(changed => { if (changed) { updateLockIcons(); enforcePageAccess(); if (state.raw && state.raw.length) renderActive(); } });
+  // v31.5.53 — show the last saved data instantly while the backend loads
+  let shownFromCache = false;
+  try {
+    const c = await cacheGet('all');
+    if (c && c.r && c.r.fleet && c.r.fleet.rows && c.r.fleet.rows.length) {
+      applyAllResponse(c.r);
+      state.lastFetchedAt = c.at;
+      renderFilterBar(); renderActive(); updateFetchChip();
+      shownFromCache = true;
+      const chip = $('fetch-chip'); if (chip) chip.textContent = 'Showing saved data · updating…';
+    }
+  } catch (e) { /* ignore cache problems */ }
   try {
     // Sync pulls both user data AND fleet data via backend
     await syncFromBackend();
@@ -8308,12 +8378,8 @@ $('refresh-btn').addEventListener('click', () => refreshData({ manual: true }));
       return;
     }
     renderFilterBar();
-    // v31.5.3 — if current active page is not accessible for this user, redirect to first accessible one
-    if (!hasPageAccess(state.activePage)) {
-      const firstAllowed = ['1','2','3','4','5'].find(p => hasPageAccess(p));
-      if (firstAllowed) state.activePage = firstAllowed;
-    }
-    renderActive();
+    enforcePageAccess();
+    if (!(shownFromCache && isUserTyping())) renderActive();
     updateFetchChip();
     updateLockIcons();
   } catch (e) {
