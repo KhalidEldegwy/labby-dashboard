@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.54 (owner-only: add drivers to a promoter) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.55 (Add drivers: paid-before check + paid tags) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -676,7 +676,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.54 · Add drivers</div>
+      <div class="ver" id="footer-ver">v31.5.55 · Paid tags</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -2634,10 +2634,10 @@ function applyManualDrivers(base) {
     if (isNaN(d.getTime())) continue;
     for (const ph of (m.phones || [])) {
       const k = mdPhoneKey(ph); if (!k) continue;
-      const patch = { lead_source: 'Promoter', recruiter_name: m.promoter, recruiter_id: m.recruiter_id || '', acquisition_date: d };
+      const patch = { lead_source: 'Promoter', recruiter_name: m.promoter, recruiter_id: m.recruiter_id || '', acquisition_date: d, approval_date: d, _added: true };
       if (at.has(k)) {
         const i = at.get(k), r = out[i];
-        out[i] = Object.assign({}, r, patch, isPaymentApproved(r) ? {} : { status: 'ASCreated', approval_date: r.approval_date || d });
+        out[i] = Object.assign({}, r, patch, isPaymentApproved(r) ? {} : { status: 'ASCreated' });
       } else {
         out.push(Object.assign({
           captain_id: null, captain_name: '', phone: ph,
@@ -2661,17 +2661,48 @@ function cycleLabelForDate(d) {
   const n = getCycleNum(d);
   return n ? 'P' + String(n).padStart(2, '0') : 'before cycles';
 }
+// v31.5.55 — was this driver paid for? Looks up the promoter × cycle row the driver
+// counts in (same rules as the payment calculator) and that row's payments.
+function mdPayIndex() {
+  const rows = computePromoterPayments(state.raw);
+  const byKey = new Map(rows.map(r => [r.promoter + '|' + r.scheme + '|' + r.cycle, r]));
+  return byKey;
+}
+function driverPayStatus(r, idx) {
+  if (!r || channelOf(r) !== 'Promoter' || !r.recruiter_name || r.recruiter_name === 'Digital Lead' || isSupplier(r)) return { k: 'none', label: 'No promoter — never paid' };
+  const name = r.recruiter_name.trim();
+  let row = null;
+  if (isDriverPromoter(name)) row = idx.get(name + '|DRV|Driver-Promoter');
+  else if (getScheme(r) === 'OLD') row = idx.get(name + '|OLD|Old Scheme');
+  else row = idx.get(name + '|NEW|' + (smartCycleForCaptain(r) || ''));
+  const cyc = row ? row.cycle : '';
+  if (!isPaymentApproved(r)) return { k: 'pending', label: `Not approved — not paid yet`, promoter: name, cycle: cyc };
+  if (!row) return { k: 'unpaid', label: 'Not paid', promoter: name, cycle: cyc };
+  const paid = getPaidForRow(row), earned = Number(row.earned || 0);
+  if (paid > 0.001 && paid >= earned - 0.01) return { k: 'paid', label: `Paid · ${name} · ${cyc}`, promoter: name, cycle: cyc, paid, earned };
+  if (paid > 0.001) return { k: 'partial', label: `Partly paid · ${name} · ${cyc} ($${paid.toFixed(2)} of $${earned.toFixed(2)})`, promoter: name, cycle: cyc, paid, earned };
+  return { k: 'unpaid', label: `Not paid yet · ${name} · ${cyc}`, promoter: name, cycle: cyc };
+}
+function payTag(st) {
+  const c = { paid: ['💰 PAID', 'var(--success)', 'var(--success-tint, rgba(21,128,61,.12))'], partial: ['◐ PARTLY PAID', 'var(--warm)', 'var(--warm-tint)'],
+              unpaid: ['○ NOT PAID', 'var(--muted)', 'var(--surface-2)'], pending: ['⏳ NOT APPROVED', 'var(--muted)', 'var(--surface-2)'], none: ['— NO PROMOTER', 'var(--muted)', 'var(--surface-2)'] }[st.k];
+  return `<span title="${String(st.label).replace(/"/g, '&quot;')}" style="display:inline-block;font-size:10px;font-weight:700;letter-spacing:.3px;padding:2px 7px;border-radius:4px;color:${c[1]};background:${c[2]};border:1px solid ${c[1]};white-space:nowrap">${c[0]}</span>`;
+}
 // Check each phone against the sheet (base rows, before additions)
 function mdCheck(phones, promoter, skipId) {
   const base = state.rawBase || state.raw || [];
   const byKey = new Map(); base.forEach(r => { const k = mdPhoneKey(r.phone); if (k && !byKey.has(k)) byKey.set(k, r); });
   const added = new Map(); mdList().forEach(m => { if (m.id !== skipId) (m.phones || []).forEach(p => added.set(mdPhoneKey(p), m.promoter)); });
   const seen = new Set();
+  const idx = mdPayIndex();
+  const nowByKey = new Map(); (state.raw || []).forEach(r => { const k = mdPhoneKey(r.phone); if (k && !nowByKey.has(k)) nowByKey.set(k, r); });
   return phones.map(ph => {
     const k = mdPhoneKey(ph);
     if (!k) return { ph, ok: false, msg: 'not a phone number' };
     if (seen.has(k)) return { ph, ok: false, msg: 'twice in this list' };
     seen.add(k);
+    const pay = driverPayStatus(nowByKey.get(k), idx);   // how he counts today (sheet + additions)
+    const res = (() => {
     if (added.has(k)) return { ph, ok: false, msg: 'already added to ' + added.get(k) };
     const r = byKey.get(k);
     if (!r) return { ph, ok: true, kind: 'new', msg: 'not in the sheet — will be added as a new approved driver' };
@@ -2681,6 +2712,11 @@ function mdCheck(phones, promoter, skipId) {
     if (isSupplier(r)) return { ph, ok: false, msg: 'belongs to a supplier' };
     const st = isPaymentApproved(r) ? 'approved' : (r.status || 'no status') + ' → will count as approved';
     return { ph, ok: true, kind: 'found', msg: `in the sheet (${channelOf(r)}, ${st})`, name: r.captain_name };
+    })();
+    res.pay = nowByKey.has(k) ? pay : null;
+    // v31.5.55 — never add a driver someone was already paid for
+    if (res.ok && pay && (pay.k === 'paid' || pay.k === 'partial')) { res.ok = false; res.msg = 'already paid for (' + pay.label + ')'; }
+    return res;
   });
 }
 async function mdSave(mutator) {
@@ -2703,6 +2739,8 @@ function openAddDrivers() {
   let tab = 'add';
   const draw = () => {
     const list = mdList().slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const payIdx = tab === 'log' ? mdPayIndex() : null;
+    const nowMap = new Map(); if (tab === 'log') (state.raw || []).forEach(r => { const k = mdPhoneKey(r.phone); if (k && !nowMap.has(k)) nowMap.set(k, r); });
     $('pay-modal-mount').innerHTML = `
     <div class="pay-modal-backdrop" id="md-backdrop"><div class="pay-modal" style="max-width:720px;max-height:92vh;overflow-y:auto">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h3 style="margin:0">➕ Add drivers to a promoter</h3><button class="btn" id="md-x">✕</button></div>
@@ -2723,7 +2761,7 @@ function openAddDrivers() {
       : `<table class="tbl" style="font-size:12px"><thead><tr><th>Added</th><th>Promoter</th><th>Counted on</th><th class="num">Drivers</th><th>Reason</th><th></th></tr></thead><tbody>
         ${list.map(m => `<tr><td>${esc(new Date(m.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</td><td class="name">${esc(m.promoter)}</td><td>${esc(m.date)} · ${cycleLabelForDate(new Date(m.date + 'T12:00:00'))}</td>
           <td class="num" title="${esc((m.phones || []).join('\n'))}">${(m.phones || []).length}</td><td style="color:var(--muted)">${esc(m.reason || '—')}</td><td><button class="btn" data-md-del="${esc(m.id)}" style="color:var(--danger)">Remove</button></td></tr>
-          <tr><td colspan="6" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);padding-top:0">${(m.phones || []).map(esc).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">Nothing added yet</td></tr>'}</tbody></table>`}
+          <tr><td colspan="6" style="font-size:11px;color:var(--muted);padding-top:0">${(m.phones || []).map(ph => { const r = nowMap.get(mdPhoneKey(ph)); return `<span style="display:inline-flex;gap:5px;align-items:center;margin:0 12px 4px 0"><span style="font-family:var(--font-mono)">${esc(ph)}</span>${payTag(driverPayStatus(r, payIdx))}</span>`; }).join('')}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">Nothing added yet</td></tr>'}</tbody></table>`}
     </div></div>`;
     const close = () => { $('pay-modal-mount').innerHTML = ''; };
     $('md-x').onclick = close;
@@ -2748,8 +2786,8 @@ function openAddDrivers() {
       if (!phones.length) { $('md-check').innerHTML = '<div style="color:var(--danger);font-size:12px">Paste at least one phone number.</div>'; return; }
       const res = mdCheck(phones, prom);
       const good = res.filter(r => r.ok);
-      $('md-check').innerHTML = `<table class="tbl" style="font-size:12px"><thead><tr><th>Phone</th><th>Result</th></tr></thead><tbody>
-        ${res.map(r => `<tr><td style="font-family:var(--font-mono)">${esc(r.ph)}</td><td style="color:${r.ok ? (r.kind === 'new' ? 'var(--warm)' : 'var(--success)') : 'var(--danger)'}">${r.ok ? '✓' : '✕'} ${esc(r.msg)}${r.name ? ' · ' + esc(r.name) : ''}</td></tr>`).join('')}</tbody></table>
+      $('md-check').innerHTML = `<table class="tbl" style="font-size:12px"><thead><tr><th>Phone</th><th>Paid before?</th><th>Result</th></tr></thead><tbody>
+        ${res.map(r => `<tr><td style="font-family:var(--font-mono)">${esc(r.ph)}</td><td>${r.pay ? payTag(r.pay) : '<span style="font-size:10px;color:var(--muted)">not in the sheet</span>'}</td><td style="color:${r.ok ? (r.kind === 'new' ? 'var(--warm)' : 'var(--success)') : 'var(--danger)'}">${r.ok ? '✓' : '✕'} ${esc(r.msg)}${r.name ? ' · ' + esc(r.name) : ''}</td></tr>`).join('')}</tbody></table>
         <div style="font-size:12px;margin-top:6px"><b>${good.length}</b> will be added to <b><bdi>${esc(prom)}</bdi></b>${res.length - good.length ? ` · ${res.length - good.length} skipped` : ''}</div>`;
       checked = good.length ? { prom, phones: good.map(r => r.ph) } : null;
       $('md-go').disabled = !checked;
