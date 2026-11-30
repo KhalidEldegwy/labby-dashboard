@@ -2615,7 +2615,11 @@ function convertFleetRows(headers, rows) {
 const MD_OWNER = 'volt';
 function isMdOwner() { return !!(state.session && String(state.session.username || '').toLowerCase() === MD_OWNER && hasRole('admin')); }
 function mdPhoneKey(p) { const d = String(p || '').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-9) : ''; }
-function mdList() { return Array.isArray(state.payments.manualDrivers) ? state.payments.manualDrivers : []; }
+function mdList() {
+  let v = state.payments.manualDrivers;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { v = []; } state.payments.manualDrivers = v; }   // backend may return it as text
+  return Array.isArray(v) ? v : [];
+}
 // Applied on top of the sheet rows (state.rawBase) → state.raw
 function applyManualDrivers(base) {
   state.rawBase = base;
