@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.58 ($0 badge says why) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.59 (new Generate Report: cycle cards) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -598,6 +598,26 @@
 
   /* v31.5.51 — highlighted promoter badge */
 .md-on { background: var(--brand) !important; color: #fff !important; border-color: var(--brand) !important; }
+  /* v31.5.59 — report window */
+  .rc-top { padding: 16px 20px; background: var(--surface-2); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 10px; }
+  .rc-head { display: flex; justify-content: space-between; align-items: flex-start; }
+  .rc-sub { font-size: 11.5px; color: var(--muted); }
+  .rc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .rc-card { text-align: left; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface); cursor: pointer; color: var(--fg); font: inherit; }
+  .rc-card:hover { border-color: var(--brand); }
+  .rc-card.on { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand) inset; background: var(--brand-tint); }
+  .rc-n { font-size: 16px; font-weight: 800; font-family: var(--font-mono); } .rc-d { font-size: 10.5px; color: var(--muted); }
+  .rc-a { font-size: 14px; font-weight: 700; margin-top: 5px; } .rc-a span { font-size: 10.5px; color: var(--muted); font-weight: 400; }
+  .rc-tag { display: inline-block; margin-top: 5px; font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 999px; }
+  .rc-ready { background: var(--success-tint, rgba(21,128,61,.12)); color: var(--success); } .rc-part { background: var(--warm-tint); color: var(--warm); }
+  .rc-active { background: var(--brand-tint); color: var(--brand); } .rc-paid { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+  .rc-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .rc-lbl { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .rc-chip { font: inherit; font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; }
+  .rc-chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .rc-row input { padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; font-size: 12px; width: 150px; }
+  .rc-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .rc-kpis div { background: #F3EAFB; border-radius: 9px; padding: 10px 12px; } .rc-kpis b { display: block; font-size: 16px; color: #1F1A26; } .rc-kpis span { font-size: 11px; color: #857E91; }
   .hl-promoter { display: inline-block; padding: 1px 8px; border-radius: 4px; background: linear-gradient(90deg, #fef3c7, #fde68a); color: #92400e !important; font-weight: 700; border: 1px solid #f59e0b; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hl-promoter { background: rgba(245,158,11,0.22); color: #fcd34d !important; } }
   :root[data-theme="dark"] .hl-promoter { background: rgba(245,158,11,0.22); color: #fcd34d !important; }
@@ -676,7 +696,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.58 · $0 reason</div>
+      <div class="ver" id="footer-ver">v31.5.59 · New report</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -4819,277 +4839,152 @@ function openBulkBonusModal() {
 }
 
 function openReportModal(allRows) {
-  const money = v => '$' + Number(v || 0).toFixed(2);
-  // Get all cycles present in data
-  const cyclesSeen = [...new Set(allRows.map(r => r.cycle))].sort();
-  // Figure out "current" cycle (first NEW cycle that's in grace or active)
-  const nowCycleRow = allRows.find(r => r.scheme === 'NEW' && cycleStatus(r.cycle));
-  const defaultCycle = nowCycleRow ? nowCycleRow.cycle : 'all';
-  // Default prepared-by: localStorage override, else display name
-  const defaultPrepBy = localStorage.getItem('labby_report_prepby') || (state.session && state.session.displayName) || '';
-
-  // State for the modal — periods is now a multi-select array (v31.5.29)
-  const rs = {
-    periods: [defaultCycle],
-    schemes: { OLD: true, NEW: true, DRV: true, REF: true, BON: true },
-    minBalance: 0,
-    preparedBy: defaultPrepBy,
-    approvedBy: localStorage.getItem('labby_report_apprby') || ''
+  // v31.5.59 — new report: click cycle cards, pick what the PDF shows, one-click PDF/Excel/email text
+  const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lsGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const SCH = ['NEW', 'OLD', 'DRV', 'REF', 'BON'];
+  const SCHN = { NEW: 'New scheme', OLD: 'Old scheme', DRV: 'Driver-Promoter', REF: 'Referrals', BON: 'Manual bonus' };
+  const SCHC = { OLD: 'scheme-old', NEW: 'scheme-new', DRV: 'scheme-drv', REF: 'scheme-ref', BON: 'scheme-bon' };
+  // cycles: P-cycles first (oldest → newest), then the special ones
+  const cyc = [...new Set(allRows.map(r => r.cycle))].sort((a, b) => {
+    const pa = /^P\d+$/.test(a), pb = /^P\d+$/.test(b);
+    if (pa && !pb) return -1; if (!pa && pb) return 1; return a.localeCompare(b);
+  });
+  const cycInfo = c => {
+    const rs = allRows.filter(r => r.cycle === c);
+    const earned = rs.reduce((s, r) => s + r.earned, 0), paid = rs.reduce((s, r) => s + r.paid, 0), left = rs.reduce((s, r) => s + r.remaining, 0);
+    const st = cycleStatus(c);
+    let tag;
+    if (st && st.kind === 'active') tag = ['○ Running now', 'rc-active'];
+    else if (left <= 0.001 && paid > 0.001) tag = ['✓ Paid', 'rc-paid'];
+    else if (left <= 0.001) tag = ['— Nothing to pay', 'rc-paid'];
+    else if (paid > 0.001) tag = ['◐ Partly paid', 'rc-part'];
+    else if (st && st.kind === 'grace') tag = ['◷ In grace period', 'rc-active'];
+    else tag = ['● Ready to approve', 'rc-ready'];
+    return { earned, paid, left, tag, range: cycleRangeLabel(c) };
+  };
+  // default: the newest cycle that has money left and has ended, else the newest with money left
+  const withLeft = cyc.filter(c => cycInfo(c).left > 0.001);
+  const ended = withLeft.filter(c => { const s = cycleStatus(c); return !s || s.kind !== 'active'; });
+  const S = {
+    cycles: [ended.filter(c => /^P\d+$/.test(c)).pop() || withLeft[0] || cyc[cyc.length - 1]].filter(Boolean),
+    sch: new Set(SCH), mode: 'unpaid',
+    prep: lsGet('labby_report_prepby2', 'Khalid Eldegwy'),
+    appr: lsGet('labby_report_apprby2', 'Daniel'),
+  };
+  const pick = () => allRows.filter(r => S.cycles.includes(r.cycle) && S.sch.has(r.scheme) &&
+      (S.mode === 'unpaid' ? r.remaining > 0.001 : S.mode === 'paid' ? r.paid > 0.001 : (r.earned > 0.001 || r.paid > 0.001)))
+    .sort((a, b) => S.mode === 'paid' ? b.paid - a.paid : (b.remaining - a.remaining || b.earned - a.earned));
+  const TITLE = { unpaid: 'Promoter payment — approval request', paid: 'Promoter payments — paid report', all: 'Promoter payments — full statement' };
+  const BIG = { unpaid: 'TOTAL TO APPROVE', paid: 'TOTAL PAID', all: 'STILL TO PAY' };
+  const periodText = () => S.cycles.map(c => c + (cycleRangeLabel(c) ? ' (' + cycleRangeLabel(c) + ')' : '')).join(' + ') || '—';
+  const totals = rows => ({
+    toPay: rows.reduce((s, r) => s + r.remaining, 0), earned: rows.reduce((s, r) => s + r.earned, 0),
+    paid: rows.reduce((s, r) => s + r.paid, 0), appr: rows.reduce((s, r) => s + (r.approvedCount || 0), 0),
+    people: new Set(rows.map(r => r.promoter)).size,
+  });
+  const emailText = () => {
+    const rows = pick(), t = totals(rows);
+    if (S.mode === 'paid') return `Subject: Promoter payments ${S.cycles.join(' + ')} — paid report (${money(t.paid)})\n\nHi ${S.appr || ''},\n\nPlease find attached the report of the promoter payments made for ${periodText()}.\nTotal paid: ${money(t.paid)} to ${t.people} promoters.\n\nThe PDF report and the breakdown sheet are attached.\n\nThanks,\n${S.prep}`;
+    return `Subject: Approval needed: Promoter payments ${S.cycles.join(' + ')} — ${money(t.toPay)}\n\nHi ${S.appr || ''},\n\nI'd like your approval for the promoter payments for ${periodText()}.\n\nTotal amount to approve: ${money(t.toPay)}\nNumber of promoters: ${t.people}\nApproved captains: ${fmt(t.appr)}\n\nAttached you'll find the PDF approval report and the sheet with the full payment breakdown per promoter.\n\nPlease reply to confirm your approval, or let me know if you need any changes.\n\nThank you,\n${S.prep}\nDirector of Operations – Labby`;
   };
 
   const render = () => {
-    // Filter rows by period(s) and schemes — multi-select (v31.5.29)
-    let rows = allRows.slice();
-    const pset = new Set(rs.periods || []);
-    if (pset.size > 0 && !pset.has('all')) {
-      if (pset.has('all-unpaid')) {
-        // Union of (unpaid balances) + (specific cycles ticked)
-        const specific = [...pset].filter(x => x !== 'all-unpaid');
-        rows = rows.filter(r => r.remaining > 0.001 || specific.includes(r.cycle));
-      } else {
-        rows = rows.filter(r => pset.has(r.cycle));
-      }
-    }
-    rows = rows.filter(r => rs.schemes[r.scheme]);
-    rows = rows.filter(r => r.remaining >= rs.minBalance - 0.001);
-    rows.sort((a, b) => b.remaining - a.remaining || b.earned - a.earned);
-
-    // Summary
-    const totalPay = rows.reduce((s, r) => s + r.remaining, 0);
-    const totalEarned = rows.reduce((s, r) => s + r.earned, 0);
-    const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
-    const recruiters = new Set(rows.map(r => r.promoter)).size;
-    const totalApproved = rows.reduce((s, r) => s + (r.approvedCount || 0), 0);
-    const totalCaptains = rows.reduce((s, r) => s + (r.total || 0), 0);
-    const bySch = { OLD: 0, NEW: 0, DRV: 0, REF: 0, BON: 0 };
-    const bySchCount = { OLD: 0, NEW: 0, DRV: 0, REF: 0, BON: 0 };
-    rows.forEach(r => { if (bySch[r.schem] !== undefined) {} bySch[r.scheme] = (bySch[r.scheme]||0) + r.remaining; bySchCount[r.scheme] = (bySchCount[r.scheme]||0) + 1; });
-    // Status indicator — only when a SINGLE specific cycle is selected (v31.5.29)
-    const specificCycles = (rs.periods || []).filter(x => x !== 'all' && x !== 'all-unpaid');
-    const stStatus = (specificCycles.length === 1 && !(rs.periods || []).includes('all-unpaid')) ? cycleStatus(specificCycles[0]) : null;
-    let statusLine = '';
-    if (stStatus) {
-      const payStr = stStatus.payDate.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
-      if (stStatus.kind === 'active') statusLine = '🟢 Active — cycle not yet ended; pay from ' + payStr;
-      else if (stStatus.kind === 'grace') statusLine = '🟡 Grace period — pay by ' + payStr;
-      else if (stStatus.kind === 'pending_approval') statusLine = '⏳ Pending Treasury Manager approval — pay-out was ' + payStr;
-      else if (stStatus.kind === 'approved') statusLine = '✅ Approved for payment' + (stStatus.approval ? ' (by ' + (stStatus.approval.byName || stStatus.approval.by) + ')' : '');
-      else statusLine = '🔒 Locked — paid out ' + payStr;
-    }
-    // Build human-readable period label from multi-select (v31.5.29)
-    let periodLabel, periodRange = '';
-    if ((rs.periods || []).includes('all')) periodLabel = 'All';
-    else if ((rs.periods || []).length === 0) periodLabel = '— none selected —';
-    else if ((rs.periods || []).length === 1) {
-      const only = rs.periods[0];
-      periodLabel = only === 'all-unpaid' ? 'All unpaid balances (any cycle)' : only;
-      periodRange = cycleRangeLabel(only);
-    } else {
-      // Multiple ticked
-      const labels = rs.periods.map(p => p === 'all-unpaid' ? 'All unpaid' : p);
-      periodLabel = labels.join(' + ');
-    }
-    const todayStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-    const schemeOrder = ['OLD', 'NEW', 'DRV', 'REF', 'BON'];
-    const schemeNames = { OLD: 'Old scheme', NEW: 'New scheme (biweekly tiers)', DRV: 'Driver-Promoter', REF: 'Referrals', BON: 'Manual bonuses' };
-    const schemeClass = { OLD: 'scheme-old', NEW: 'scheme-new', DRV: 'scheme-drv', REF: 'scheme-ref', BON: 'scheme-bon' };
-
+    const rows = pick(), t = totals(rows);
+    const bySch = {}; rows.forEach(r => { const o = bySch[r.scheme] = bySch[r.scheme] || { n: 0, v: 0 }; o.n++; o.v += S.mode === 'paid' ? r.paid : r.remaining; });
+    const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const big = S.mode === 'paid' ? t.paid : t.toPay;
     $('pay-modal-mount').innerHTML = `
-      <div class="pay-modal-backdrop" id="pay-backdrop">
-        <div class="pay-modal" onclick="event.stopPropagation()" style="max-width:900px;max-height:92vh;overflow-y:auto;padding:0">
-          <!-- Toolbar — not printed -->
-          <div class="no-print" style="padding:16px 20px;background:var(--surface-2);border-bottom:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:end;position:sticky;top:0;z-index:5">
-            <div class="fitem"><div class="flabel">Period (tick one or more)</div>
-              <div id="rpt-period-box" style="max-height:140px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:5px 10px;font-size:11px;min-width:220px">
-                <label style="display:block;padding:2px 0;cursor:pointer"><input type="checkbox" class="rpt-period-cb" value="all-unpaid" ${(rs.periods||[]).includes('all-unpaid')?'checked':''}> All unpaid balances</label>
-                <label style="display:block;padding:2px 0;cursor:pointer"><input type="checkbox" class="rpt-period-cb" value="all" ${(rs.periods||[]).includes('all')?'checked':''}> All (every row)</label>
-                ${cyclesSeen.map(c => `<label style="display:block;padding:2px 0;cursor:pointer;font-family:var(--font-mono)"><input type="checkbox" class="rpt-period-cb" value="${c}" ${(rs.periods||[]).includes(c)?'checked':''}> ${c}${cycleRangeLabel(c)?' <span style="color:var(--muted);font-family:var(--font-sans)">('+cycleRangeLabel(c)+')</span>':''}</label>`).join('')}
-              </div>
-            </div>
-            <div class="fitem"><div class="flabel">Schemes</div><div style="display:flex;gap:8px;align-items:center;font-size:11px;padding-top:4px">
-              ${schemeOrder.map(s => `<label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" class="rpt-sch" data-s="${s}" ${rs.schemes[s]?'checked':''}> ${s}</label>`).join('')}
-            </div></div>
-            <div class="fitem"><div class="flabel">Min balance ($)</div><input type="number" id="rpt-min" value="${rs.minBalance}" step="1" min="0" style="width:70px;padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:5px;font-size:12px;color:var(--fg);font-family:var(--font-mono)"></div>
-            <div style="flex:1"></div>
-            <button class="pay-btn" id="rpt-print" style="height:30px">🖨 Print / PDF</button>
-            <button class="btn" id="rpt-csv" style="height:30px">📊 Excel (CSV)</button>
-            <button class="btn" id="rpt-copy" style="height:30px">📋 Copy summary</button>
-            <button class="btn" id="pay-cancel-btn" style="height:30px">✕ Close</button>
+    <div class="pay-modal-backdrop" id="pay-backdrop">
+      <div class="pay-modal rc-modal" onclick="event.stopPropagation()" style="max-width:1080px;max-height:94vh;overflow-y:auto;padding:0">
+        <div class="no-print rc-top">
+          <div class="rc-head"><div><b style="font-size:16px">📄 Payment report</b><div class="rc-sub">Click the cycle(s) you want. Click again to remove.</div></div>
+            <button class="btn" id="pay-cancel-btn">✕ Close</button></div>
+          <div class="rc-cards">${cyc.map(c => { const i = cycInfo(c); return `<button class="rc-card${S.cycles.includes(c) ? ' on' : ''}" data-c="${esc(c)}">
+              <div class="rc-n">${esc(c)}</div><div class="rc-d">${esc(i.range || '&nbsp;')}</div>
+              <div class="rc-a">${i.left > 0.001 ? money(i.left) + ' <span>to pay</span>' : '<span>nothing to pay</span>'}</div>
+              <span class="rc-tag ${i.tag[1]}">${i.tag[0]}</span></button>`; }).join('')}</div>
+          <div class="rc-row">
+            <span class="rc-lbl">Report:</span>
+            ${[['unpaid', '💰 Still to pay'], ['paid', '✓ Already paid'], ['all', '📋 Full statement']].map(m => `<button class="rc-chip${S.mode === m[0] ? ' on' : ''}" data-mode="${m[0]}">${m[1]}</button>`).join('')}
+            <span class="rc-lbl" style="margin-left:10px">Include:</span>
+            ${SCH.map(s => `<button class="rc-chip${S.sch.has(s) ? ' on' : ''}" data-s="${s}">${SCHN[s]}</button>`).join('')}
           </div>
-
-          <!-- The actual report document -->
-          <div class="report-doc" id="rpt-doc">
-            <h1>🚐 Labby Driver Operations — Payment Approval Report</h1>
-            <div class="rsub">Generated ${todayStr} · For manager approval before payout</div>
-
-            <div class="rtotal">
-              <div>
-                <div class="lbl">Total to approve</div>
-                <div style="font-size:11px;opacity:0.85;margin-top:2px">${recruiters} recruiter${recruiters===1?'':'s'} · ${rows.length} row${rows.length===1?'':'s'}</div>
-              </div>
-              <div class="amt">${money(totalPay)}</div>
-            </div>
-
-            <div class="rbox">
-              <h3>Period & Context</h3>
-              <div class="rkv"><span class="k">Period</span><span class="v">${periodLabel}${periodRange?' · '+periodRange:''}</span></div>
-              ${statusLine ? `<div class="rkv"><span class="k">Status</span><span class="v">${statusLine}</span></div>` : ''}
-              <div class="rkv"><span class="k">Captains acquired</span><span class="v">${fmt(totalCaptains)}</span></div>
-              <div class="rkv"><span class="k">Captains approved</span><span class="v">${fmt(totalApproved)} <span style="color:#6b7280;font-weight:400">(${totalCaptains>0?((totalApproved/totalCaptains)*100).toFixed(1):'0'}% approval rate)</span></span></div>
-              <div class="rkv"><span class="k">Total earned (this period)</span><span class="v">${money(totalEarned)}</span></div>
-              <div class="rkv"><span class="k">Already paid</span><span class="v">${money(totalPaid)}</span></div>
-            </div>
-
-            <div class="rbox">
-              <h3>Breakdown by scheme</h3>
-              ${schemeOrder.filter(s => bySchCount[s] > 0).map(s => `
-                <div class="rscheme-sum">
-                  <span class="pill ${schemeClass[s]}">${s}</span>
-                  <span>${schemeNames[s]}</span>
-                  <span class="cnt">${bySchCount[s]} recruiter${bySchCount[s]===1?'':'s'}</span>
-                  <span class="amt">${money(bySch[s])}</span>
-                </div>
-              `).join('')}
-            </div>
-
-            ${rows.length ? `
-            <div class="rbox" style="padding:14px 10px">
-              <h3 style="padding:0 6px">Full breakdown</h3>
-              <table class="rtbl">
-                <thead><tr>
-                  <th>#</th><th>Recruiter</th><th>ID</th><th>Scheme</th><th>Cycle</th>
-                  <th class="num">Approved</th><th class="num">Commission</th><th class="num">Bonus</th><th class="num">Activation</th>
-                  <th class="num">Earned</th><th class="num">Paid</th><th class="num">To pay now</th>
-                </tr></thead>
-                <tbody>
-                  ${rows.map((r, i) => `
-                  <tr>
-                    <td>${i+1}</td>
-                    <td class="name">${r.promoter}</td>
-                    <td class="rid">${r.recruiter_id || '—'}</td>
-                    <td><span class="pill ${schemeClass[r.scheme]||'scheme-new'}" style="font-size:9px;padding:1px 6px;border-radius:3px;font-weight:600;font-family:var(--font-mono)">${r.scheme}</span></td>
-                    <td style="font-family:var(--font-mono);font-size:10px">${r.cycle}</td>
-                    <td class="num">${fmt(r.approvedCount || 0)}</td>
-                    <td class="num">${r.commission > 0 ? money(r.commission) : '—'}</td>
-                    <td class="num">${r.bonus > 0 ? money(r.bonus) : '—'}</td>
-                    <td class="num">${r.activation > 0 ? money(r.activation) : '—'}</td>
-                    <td class="num" style="font-weight:600">${money(r.earned)}</td>
-                    <td class="num" style="color:#6b7280">${money(r.paid)}</td>
-                    <td class="num" style="color:#581189;font-weight:700">${money(r.remaining)}</td>
-                  </tr>`).join('')}
-                  <tr class="rt-total">
-                    <td colspan="9" style="text-align:right">TOTAL</td>
-                    <td class="num">${money(totalEarned)}</td>
-                    <td class="num">${money(totalPaid)}</td>
-                    <td class="num">${money(totalPay)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            ` : '<div class="rbox" style="text-align:center;color:#9b8fb0;padding:30px">No rows match the current filters.</div>'}
-
-            <div class="rsig">
-              <div class="box">
-                <div class="lbl">Prepared by</div>
-                <div class="val" contenteditable="true" id="rpt-prepby">${rs.preparedBy}</div>
-                <div class="lbl" style="margin-top:8px">Date</div>
-                <div class="val">${todayStr}</div>
-              </div>
-              <div class="box">
-                <div class="lbl">Approved by (manager)</div>
-                <div class="val" contenteditable="true" id="rpt-apprby" style="color:#9b8fb0">${rs.approvedBy || '— sign here —'}</div>
-                <div class="lbl" style="margin-top:8px">Date</div>
-                <div class="val" style="color:#9b8fb0">—</div>
-              </div>
-            </div>
+          <div class="rc-row">
+            <span class="rc-lbl">Prepared by</span><input id="rc-prep" value="${esc(S.prep)}">
+            <span class="rc-lbl">${S.mode === 'paid' ? 'Send to' : 'Approver'}</span><input id="rc-appr" value="${esc(S.appr)}">
+            <span style="flex:1"></span>
+            <button class="btn" id="rpt-csv">📊 Excel</button>
+            <button class="btn" id="rpt-copy">📧 Copy email text</button>
+            <button class="btn" id="rpt-print" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700">🖨 Download PDF</button>
           </div>
         </div>
+        <div class="report-doc" id="rpt-doc">
+          ${!S.cycles.length ? '<div class="rbox" style="text-align:center;color:#9b8fb0;padding:30px">Click a cycle above.</div>' : `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #581189;padding-bottom:12px;margin-bottom:16px">
+            <div><div style="font-weight:900;color:#581189;font-size:24px;letter-spacing:-.5px">labby</div>
+              <h1 style="margin:2px 0 0">${TITLE[S.mode]}</h1>
+              <div class="rsub" style="margin:2px 0 0">${esc(periodText())} · Prepared by ${esc(S.prep)} · ${today}</div></div>
+            <div class="rsub" style="text-align:right;margin:0">Syria · Driver Operations${S.appr ? `<br>${S.mode === 'paid' ? 'For' : 'For approval by'} <b style="color:#1F1A26">${esc(S.appr)}</b>` : ''}</div>
+          </div>
+          <div class="rtotal" style="${S.mode === 'paid' ? 'background:#15803D' : ''}">
+            <div><div class="lbl">${BIG[S.mode]}</div><div style="font-size:11px;opacity:.85;margin-top:2px">${t.people} promoter${t.people === 1 ? '' : 's'} · ${rows.length} line${rows.length === 1 ? '' : 's'}</div></div>
+            <div class="amt">${money(big)}</div>
+          </div>
+          <div class="rc-kpis">
+            <div><b>${fmt(t.appr)}</b><span>approved captains</span></div>
+            <div><b>${money(t.earned)}</b><span>total earned</span></div>
+            <div><b>${money(t.paid)}</b><span>already paid</span></div>
+            <div><b>${t.appr ? money(t.earned / t.appr) : '—'}</b><span>cost per approved captain</span></div>
+          </div>
+          ${rows.length ? `
+          <div class="rbox"><h3>By scheme</h3>
+            ${SCH.filter(s => bySch[s]).map(s => `<div class="rscheme-sum"><span class="pill ${SCHC[s]}">${s}</span><span>${SCHN[s]}</span><span class="cnt">${bySch[s].n} line${bySch[s].n === 1 ? '' : 's'}</span><span class="amt">${money(bySch[s].v)}</span></div>`).join('')}
+          </div>
+          <div class="rbox" style="padding:14px 10px"><h3 style="padding:0 6px">Per promoter</h3>
+            <table class="rtbl"><thead><tr><th>#</th><th>Promoter</th><th>ID</th><th>Scheme</th><th>Cycle</th><th class="num">Approved</th><th class="num">Commission</th><th class="num">Bonus</th><th class="num">Activation</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">${S.mode === 'paid' ? 'Left' : 'To pay'}</th></tr></thead>
+            <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td class="name">${esc(r.promoter)}</td><td class="rid">${esc(r.recruiter_id || '—')}</td>
+              <td><span class="pill ${SCHC[r.scheme] || 'scheme-new'}" style="font-size:9px;padding:1px 6px;border-radius:3px;font-weight:600;font-family:var(--font-mono)">${r.scheme}</span></td>
+              <td style="font-family:var(--font-mono);font-size:10px">${esc(r.cycle)}</td><td class="num">${fmt(r.approvedCount || 0)}</td>
+              <td class="num">${r.commission > 0 ? money(r.commission) : '—'}</td><td class="num">${r.bonus > 0 ? money(r.bonus) : '—'}</td><td class="num">${r.activation > 0 ? money(r.activation) : '—'}</td>
+              <td class="num" style="font-weight:600">${money(r.earned)}</td><td class="num" style="color:${S.mode === 'paid' ? '#15803D;font-weight:700' : '#6b7280'}">${money(r.paid)}</td>
+              <td class="num" style="color:#581189;font-weight:700">${money(r.remaining)}</td></tr>`).join('')}
+              <tr class="rt-total"><td colspan="9" style="text-align:right">TOTAL</td><td class="num">${money(t.earned)}</td><td class="num">${money(t.paid)}</td><td class="num">${money(t.toPay)}</td></tr></tbody></table>
+          </div>` : '<div class="rbox" style="text-align:center;color:#9b8fb0;padding:30px">Nothing to show for these cycles with this choice.</div>'}
+          <div class="rsig" style="grid-template-columns:1fr 1fr 1fr">
+            <div class="box"><div class="lbl">Prepared by</div><div class="val">${esc(S.prep)}<div style="font-weight:400;font-size:11px;color:#6b7280">Director of Operations</div></div></div>
+            <div class="box"><div class="lbl">${S.mode === 'paid' ? 'Paid by (Treasury)' : 'Approved by'}</div><div class="val">${S.mode === 'paid' ? '&nbsp;' : esc(S.appr || '')}</div></div>
+            <div class="box"><div class="lbl">Date</div><div class="val">&nbsp;</div></div>
+          </div>`}
+        </div>
       </div>
-    `;
-
-    // Bind handlers
+    </div>`;
     $('pay-cancel-btn').addEventListener('click', closePayModal);
     $('pay-backdrop').addEventListener('click', closePayModal);
-    // Multi-period checkbox handler (v31.5.29): "all" is exclusive — ticking it drops others; ticking any other drops "all"
-    document.querySelectorAll('.rpt-period-cb').forEach(cb => cb.addEventListener('change', e => {
-      const val = e.target.value;
-      let next;
-      if (val === 'all' && e.target.checked) {
-        next = ['all'];
-      } else {
-        next = Array.from(document.querySelectorAll('.rpt-period-cb:checked')).map(x => x.value);
-        if (next.length > 1 && next.includes('all')) next = next.filter(v => v !== 'all');
-      }
-      rs.periods = next;
-      render();
-    }));
-    document.querySelectorAll('.rpt-sch').forEach(cb => cb.addEventListener('change', e => { rs.schemes[e.target.dataset.s] = e.target.checked; render(); }));
-    $('rpt-min').addEventListener('change', e => { rs.minBalance = Number(e.target.value) || 0; render(); });
-
-    // Remember prepared-by / approved-by edits
-    const prepEl = $('rpt-prepby');
-    if (prepEl) prepEl.addEventListener('blur', () => { rs.preparedBy = prepEl.textContent.trim(); localStorage.setItem('labby_report_prepby', rs.preparedBy); });
-    const apprEl = $('rpt-apprby');
-    if (apprEl) apprEl.addEventListener('blur', () => { rs.approvedBy = apprEl.textContent.trim(); localStorage.setItem('labby_report_apprby', rs.approvedBy); });
-
-    // Print
-    $('rpt-print').addEventListener('click', () => window.print());
-
-    // CSV export
+    document.querySelectorAll('.rc-card').forEach(b => b.addEventListener('click', () => {
+      const c = b.dataset.c; S.cycles = S.cycles.includes(c) ? S.cycles.filter(x => x !== c) : S.cycles.concat([c]); render(); }));
+    document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { S.mode = b.dataset.mode; render(); }));
+    document.querySelectorAll('.rc-chip[data-s]').forEach(b => b.addEventListener('click', () => { const s = b.dataset.s; S.sch.has(s) ? S.sch.delete(s) : S.sch.add(s); render(); }));
+    const keep = (id, key, prop) => $(id).addEventListener('change', e => { S[prop] = e.target.value.trim(); lsSet(key, S[prop]); render(); });
+    keep('rc-prep', 'labby_report_prepby2', 'prep'); keep('rc-appr', 'labby_report_apprby2', 'appr');
+    $('rpt-print').addEventListener('click', () => { if (!S.cycles.length) { alert('Click a cycle first.'); return; } window.print(); });
     $('rpt-csv').addEventListener('click', () => {
-      const csvRows = [['#','Recruiter','Recruiter ID','Scheme','Cycle','Approved','Commission','Bonus','Activation','Earned','Paid','To pay']];
-      rows.forEach((r, i) => csvRows.push([
-        i+1, r.promoter, r.recruiter_id || '', r.scheme, r.cycle,
-        r.approvedCount || 0,
-        r.commission.toFixed(2), r.bonus.toFixed(2), r.activation.toFixed(2),
-        r.earned.toFixed(2), r.paid.toFixed(2), r.remaining.toFixed(2)
-      ]));
-      csvRows.push(['','','','','','TOTAL','','','', totalEarned.toFixed(2), totalPaid.toFixed(2), totalPay.toFixed(2)]);
-      const csv = csvRows.map(row => row.map(c => {
-        const s = String(c == null ? '' : c);
-        return /[,"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-      }).join(',')).join('\n');
-      const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const fnTag = (rs.periods || []).length === 1 ? (rs.periods[0] === 'all-unpaid' ? 'unpaid' : rs.periods[0]) : ((rs.periods || []).join('+').replace(/all-unpaid/g, 'unpaid') || 'none');
-      a.download = 'labby-payment-report-' + fnTag + '-' + fmtDate(new Date()) + '.csv';
+      const out = [['#', 'Promoter', 'Recruiter ID', 'Scheme', 'Cycle', 'Approved', 'Commission', 'Bonus', 'Activation', 'Earned', 'Paid', 'To pay']];
+      rows.forEach((r, i) => out.push([i + 1, r.promoter, r.recruiter_id || '', r.scheme, r.cycle, r.approvedCount || 0, r.commission.toFixed(2), r.bonus.toFixed(2), r.activation.toFixed(2), r.earned.toFixed(2), r.paid.toFixed(2), r.remaining.toFixed(2)]));
+      out.push(['', '', '', '', '', 'TOTAL', '', '', '', t.earned.toFixed(2), t.paid.toFixed(2), t.toPay.toFixed(2)]);
+      const csv = out.map(row => row.map(c => { const s = String(c == null ? '' : c); return /[,"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'labby-payments-' + { unpaid: 'to-approve', paid: 'paid', all: 'statement' }[S.mode] + '-' + (S.cycles.join('+') || 'none') + '-' + fmtDate(new Date()) + '.csv';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
     });
-
-    // Copy summary text
     $('rpt-copy').addEventListener('click', async () => {
-      let txt = '🚐 Labby Payment Approval Report\n';
-      txt += 'Period: ' + periodLabel + (periodRange ? ' (' + periodRange + ')' : '') + '\n';
-      if (statusLine) txt += 'Status: ' + statusLine + '\n';
-      txt += 'Generated: ' + todayStr + '\n';
-      txt += '────────────────────────────────\n';
-      txt += '💰 TOTAL TO APPROVE: ' + money(totalPay) + '\n';
-      txt += '👥 Recruiters: ' + recruiters + '\n';
-      txt += '🚗 Captains acquired: ' + fmt(totalCaptains) + '\n';
-      txt += '✓  Captains approved: ' + fmt(totalApproved) + '\n';
-      txt += '────────────────────────────────\n';
-      txt += 'By scheme:\n';
-      schemeOrder.filter(s => bySchCount[s] > 0).forEach(s => {
-        txt += '  ' + s + ' — ' + money(bySch[s]) + ' (' + bySchCount[s] + ' recruiters)\n';
-      });
-      txt += '────────────────────────────────\n';
-      txt += 'Prepared by: ' + rs.preparedBy + '\n';
-      txt += 'Approval requested from: manager\n';
-      try {
-        await navigator.clipboard.writeText(txt);
-        const btn = $('rpt-copy');
-        const orig = btn.textContent;
-        btn.textContent = '✓ Copied';
-        setTimeout(() => { btn.textContent = orig; }, 1500);
-      } catch(e) {
-        alert('Copy failed. Here is the summary:\n\n' + txt);
-      }
+      const txt = emailText();
+      try { await navigator.clipboard.writeText(txt); const b = $('rpt-copy'); b.textContent = '✓ Copied'; setTimeout(() => { if ($('rpt-copy')) $('rpt-copy').textContent = '📧 Copy email text'; }, 1500); }
+      catch (e) { window.prompt('Copy this email text:', txt); }
     });
   };
-
   render();
 }
 
