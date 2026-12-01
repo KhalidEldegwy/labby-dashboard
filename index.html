@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.57 (fix misleading 'Below 50' badge) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.58 ($0 badge says why) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -676,7 +676,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.57 · Badge fix</div>
+      <div class="ver" id="footer-ver">v31.5.58 · $0 reason</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -3572,7 +3572,7 @@ function renderPage4() {
     const remaining = Math.max(0, r.earned - paid);
     let statusKey;
     if (!r.isQualified) statusKey = 'below';
-    else if (r.earned <= 0.001) statusKey = 'nothing';   // v31.5.57 — no approved drivers yet (was wrongly shown as "Below 50")
+    else if (r.earned <= 0.001) statusKey = 'nothing';   // v31.5.57 — earned $0 (was wrongly shown as "Below 50")
     else if (paid <= 0.001) statusKey = 'unpaid';
     else if (remaining <= 0.001) statusKey = 'settled';
     else statusKey = 'partial';
@@ -3629,10 +3629,19 @@ function renderPage4() {
   });
 
   const money = v => '$' + Number(v || 0).toFixed(2);
-  const badge = s => {
-    const map = { settled:['pay-badge-settled','✓ Settled'], partial:['pay-badge-partial','◐ Partial'], unpaid:['pay-badge-unpaid','● Unpaid'], below:['pay-badge-below','— Below ' + (state.payments.newMinQualified || 0) + ' min'], nothing:['pay-badge-below','— $0 · no approved yet'] };
-    const [cls, label] = map[s] || map.below;
-    return `<span class="pay-badge ${cls}">${label}</span>`;
+  // v31.5.58 — say WHY a row earned $0
+  const zeroWhy = r => {
+    if (!r) return ['$0', ''];
+    const appr = r.approvedCount || 0;
+    if (!appr) return ['$0 · none approved yet', `${r.total || 0} signups, none approved yet — he earns when they're approved`];
+    if (r.scheme === 'NEW' && !(r.qualified > 0)) return ['$0 · docs too late', `${appr} approved, but none uploaded documents within ${state.payments.docsWindow} days of signup — only those count in the NEW scheme`];
+    return ['$0', ''];
+  };
+  const badge = (s, row) => {
+    const map = { settled:['pay-badge-settled','✓ Settled'], partial:['pay-badge-partial','◐ Partial'], unpaid:['pay-badge-unpaid','● Unpaid'], below:['pay-badge-below','— Below ' + (state.payments.newMinQualified || 0) + ' min'], nothing:['pay-badge-below','— $0'] };
+    let [cls, label] = map[s] || map.below, tip = '';
+    if (s === 'nothing') { const z = zeroWhy(row); label = '— ' + z[0]; tip = z[1]; }
+    return `<span class="pay-badge ${cls}"${tip ? ` title="${tip.replace(/"/g, '&quot;')}"` : ''}>${label}</span>`;
   };
 
   $('page-4-content').innerHTML = `
@@ -3994,7 +4003,7 @@ function renderPage4() {
             <td class="num-money" title="Cost $${(r.dacCost||0).toFixed(2)} ÷ ${r.dacDenominator} approved${r.refCost > 0 ? ' (incl. $' + r.refCost.toFixed(2) + ' referrals)' : ''}" style="color:${r.dac !== null ? (r.dac < 2 ? 'var(--success)' : r.dac < 4 ? 'var(--warm)' : 'var(--hot)') : 'var(--faint)'};font-weight:600">${r.dac !== null ? '$' + r.dac.toFixed(2) : '—'}</td>
             <td class="num-money pay-paid">${money(r.paid)}</td>
             <td class="num-money pay-remain">${money(r.remaining)}</td>
-            <td>${badge(r.statusKey)}</td>
+            <td>${badge(r.statusKey, r)}</td>
             <td style="text-align:right;white-space:nowrap">
               ${(() => {
                 if (r.remaining <= 0.001 || !canPay()) return '';
