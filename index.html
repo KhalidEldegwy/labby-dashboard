@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.56 (Add drivers: move his own drivers into the chosen cycle) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.57 (fix misleading 'Below 50' badge) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -676,7 +676,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.56 · Move to cycle</div>
+      <div class="ver" id="footer-ver">v31.5.57 · Badge fix</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -3572,7 +3572,7 @@ function renderPage4() {
     const remaining = Math.max(0, r.earned - paid);
     let statusKey;
     if (!r.isQualified) statusKey = 'below';
-    else if (r.earned <= 0.001) statusKey = 'below';
+    else if (r.earned <= 0.001) statusKey = 'nothing';   // v31.5.57 — no approved drivers yet (was wrongly shown as "Below 50")
     else if (paid <= 0.001) statusKey = 'unpaid';
     else if (remaining <= 0.001) statusKey = 'settled';
     else statusKey = 'partial';
@@ -3630,7 +3630,7 @@ function renderPage4() {
 
   const money = v => '$' + Number(v || 0).toFixed(2);
   const badge = s => {
-    const map = { settled:['pay-badge-settled','✓ Settled'], partial:['pay-badge-partial','◐ Partial'], unpaid:['pay-badge-unpaid','● Unpaid'], below:['pay-badge-below','— Below 50'] };
+    const map = { settled:['pay-badge-settled','✓ Settled'], partial:['pay-badge-partial','◐ Partial'], unpaid:['pay-badge-unpaid','● Unpaid'], below:['pay-badge-below','— Below ' + (state.payments.newMinQualified || 0) + ' min'], nothing:['pay-badge-below','— $0 · no approved yet'] };
     const [cls, label] = map[s] || map.below;
     return `<span class="pay-badge ${cls}">${label}</span>`;
   };
@@ -6145,7 +6145,7 @@ function renderPage6() {
         .reduce((s, l) => s + Number(l.amount || 0), 0);
       const remaining = Math.max(0, r.earned - paid);
       let statusKey;
-      if (r.earned <= 0.001) statusKey = 'below';
+      if (r.earned <= 0.001) statusKey = 'nothing';
       else if (remaining <= 0.001) statusKey = 'settled';
       else if (paid > 0) statusKey = 'partial';
       else statusKey = 'unpaid';
