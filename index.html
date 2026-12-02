@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.61 (suppliers paid monthly) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.62 (suppliers monthly, no grace) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -778,7 +778,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.61 · Suppliers monthly</div>
+      <div class="ver" id="footer-ver">v31.5.62 · Suppliers monthly</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -6756,7 +6756,8 @@ const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&am
    - A supplier (group) can own several recruiter accounts (e.g. مباشر 1–7 = "مباشر").
      Group = s.group if set, else the display name without its trailing number.
    - Suppliers are paid MONTHLY: each APPROVED captain counts in the calendar month he was
-     approved in (approval date, else signup date). A month is payable graceDays after it ends.
+     approved in (approval date, else signup date). No grace or other promoter rules — a month
+     is payable as soon as it ends.
    - Payments are logged in the Payment Log as promoter=<group>, scheme='SUP', cycle=<YYYY-MM>.
    ====================================================================== */
 function supplierGroupName(s) {
@@ -6799,9 +6800,8 @@ function supMonthRangeLabel(k) {
 }
 function supMonthStatus(k) {
   const r = supMonthRange(k); if (!r) return null;
-  const now = startOfDay(new Date()), payDate = addDays(r.to, state.payments.graceDays || 0);
+  const now = startOfDay(new Date()), payDate = addDays(r.to, 1);   // no grace for suppliers
   if (now <= r.to) return { kind: 'active', payDate };
-  if (now <= payDate) return { kind: 'grace', payDate };
   return { kind: 'closed', payDate };
 }
 const SUP_ST = {
@@ -6871,7 +6871,7 @@ function supPaymentsPanelHtml() {
         <div><span>Total earned</span><b>${money(L.earned)}</b><small>${fmt(L.rows.filter(x => APPROVED.includes(x.r.status)).length)} approved × $${L.rate.toFixed(2)}</small></div>
         <div><span>Paid</span><b style="color:var(--success)">${money(L.paid)}</b><small>${L.pays.length} payment${L.pays.length === 1 ? '' : 's'}</small></div>
         <div class="hl"><span>Due now</span><b>${money(L.due)}</b><small>${L.dueN} month${L.dueN === 1 ? '' : 's'} ready to pay</small></div>
-        <div><span>Not payable yet</span><b>${money(runEarn)}</b><small>${L.running.map(c => c.name).join(', ') || '—'} · running / in grace</small></div>
+        <div><span>Not payable yet</span><b>${money(runEarn)}</b><small>${L.running.map(c => c.name).join(', ') || '—'} · month still running</small></div>
       </div>
       <div class="tbl-wrap"><table class="tbl sp-tbl">
         <thead><tr><th>Month</th><th>Dates</th><th class="num">Approved</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead>
@@ -6891,7 +6891,7 @@ function supPaymentsPanelHtml() {
         }).join('')}
         <tr class="sp-tot"><td>Total</td><td></td><td class="num">${fmt(L.cycles.reduce((s, c) => s + c.approved, 0))}</td><td class="num">${money(L.earned)}</td><td class="num">${money(L.paid)}</td><td class="num">${money(L.bal)}</td><td colspan="2"></td></tr>
         </tbody></table></div>
-      <div class="sp-legend"><span class="sp-pill sp-n">Running</span> month not finished · <span class="sp-pill sp-b">In grace</span> ${state.payments.graceDays || 0} days after the end · <span class="sp-pill sp-r">Unpaid</span> · <span class="sp-pill sp-o">Partly paid</span> · <span class="sp-pill sp-g">Paid</span> · a captain counts in the month he was approved · payments are saved in the Payment Log</div>
+      <div class="sp-legend"><span class="sp-pill sp-n">Running</span> month not finished — payable from the 1st of next month · <span class="sp-pill sp-r">Unpaid</span> · <span class="sp-pill sp-o">Partly paid</span> · <span class="sp-pill sp-g">Paid</span> · a captain counts in the month he was approved · payments are saved in the Payment Log</div>
     </div></section>`;
   }).join('');
 }
@@ -6978,8 +6978,8 @@ const SUP_PEND = {
   ASReview: ['In final review', 'No action needed — Labby is reviewing', 'في المراجعة النهائية', 'لا حاجة لأي إجراء — Labby تراجع', false],
 };
 const SUP_TXT = {
-  en: { title: 'Supplier performance report', period: 'Period', gen: 'Generated', prep: 'Prepared by', sum: 'Summary', brought: 'Captains brought', appr: 'Approved', pend: 'Pending', rej: 'Rejected', rate: 'Approval rate', days: 'Active days', pay: 'Earnings & payments', earned: 'Earned', paid: 'Paid to you', bal: 'Balance due', cyc: 'Month', paidOn: 'Paid on', running: 'Running', grace: 'Being prepared', settled: 'Paid', calc: (n, r) => `${n} approved captains × $${r.toFixed(2)} per approved captain`, payNote: g => `Paid monthly: each month is paid ${g} days after it ends. A captain counts in the month Labby approves him.`, daily: 'Daily signups', day: 'Day', signups: 'Signups', tot: 'Total', last10: 'Last 10 active days shown — totals cover the whole period', pendT: 'Pending captains — what is needed', todo: n => `<b>${n} captain${n === 1 ? '' : 's'}</b> need action from your side (upload documents or fix data). The rest are waiting on Labby.`, cap: 'Captain', phone: 'Phone', acc: 'Account', signed: 'Signed up', stat: 'Status', next: 'Next step', none: 'None 🎉', rejT: 'Rejected captains & reasons', reason: 'Reason', top: 'Top reasons', noReason: '(no reason given)', listT: 'Full captain list', svc: 'Service', byAcc: 'By account', signL: 'Labby — Operations', signS: 'Supplier', foot: r => `Payment rule: $${r.toFixed(2)} per captain once approved by Labby.`, conf: 'Confidential — for the named supplier only', allT: 'All time', sA: 'Approved', sR: 'Rejected', noCaps: 'No captains in this period.' },
-  ar: { title: 'تقرير أداء المورّد', period: 'الفترة', gen: 'تاريخ الإصدار', prep: 'إعداد', sum: 'الملخص', brought: 'الكباتن المسجّلون', appr: 'مقبول', pend: 'قيد الانتظار', rej: 'مرفوض', rate: 'نسبة القبول', days: 'أيام العمل', pay: 'المستحقات والدفعات', earned: 'المستحق', paid: 'المدفوع لك', bal: 'الرصيد المتبقي', cyc: 'الشهر', paidOn: 'تاريخ الدفع', running: 'جارية', grace: 'قيد التجهيز', settled: 'مدفوع', calc: (n, r) => `${n} كابتن مقبول × ${r.toFixed(2)}$ لكل كابتن مقبول`, payNote: g => `الدفع شهري: يُدفع كل شهر بعد انتهائه بـ ${g} أيام. يُحسب الكابتن في الشهر الذي قبلته فيه Labby.`, daily: 'التسجيلات اليومية', day: 'اليوم', signups: 'تسجيلات', tot: 'المجموع', last10: 'آخر 10 أيام عمل — المجموع لكل الفترة', pendT: 'الكباتن قيد الانتظار — المطلوب', todo: n => `<b>${n} كابتن</b> يحتاجون إجراء من طرفكم (رفع المستندات أو تصحيح البيانات). البقية بانتظار Labby.`, cap: 'الكابتن', phone: 'الهاتف', acc: 'الحساب', signed: 'تاريخ التسجيل', stat: 'الحالة', next: 'الخطوة التالية', none: 'لا يوجد 🎉', rejT: 'الكباتن المرفوضون والأسباب', reason: 'السبب', top: 'أهم الأسباب', noReason: '(بدون سبب)', listT: 'قائمة الكباتن الكاملة', svc: 'الخدمة', byAcc: 'حسب الحساب', signL: 'Labby — العمليات', signS: 'المورّد', foot: r => `قاعدة الدفع: ${r.toFixed(2)}$ لكل كابتن بعد قبوله من Labby.`, conf: 'سرّي — للمورّد المذكور فقط', allT: 'كل الفترة', sA: 'مقبول', sR: 'مرفوض', noCaps: 'لا يوجد كباتن في هذه الفترة.' },
+  en: { title: 'Supplier performance report', period: 'Period', gen: 'Generated', prep: 'Prepared by', sum: 'Summary', brought: 'Captains brought', appr: 'Approved', pend: 'Pending', rej: 'Rejected', rate: 'Approval rate', days: 'Active days', pay: 'Earnings & payments', earned: 'Earned', paid: 'Paid to you', bal: 'Balance due', cyc: 'Month', paidOn: 'Paid on', running: 'Running', grace: 'Being prepared', settled: 'Paid', calc: (n, r) => `${n} approved captains × $${r.toFixed(2)} per approved captain`, payNote: () => `Paid monthly: each month is paid after it ends. A captain counts in the month Labby approves him.`, daily: 'Daily signups', day: 'Day', signups: 'Signups', tot: 'Total', last10: 'Last 10 active days shown — totals cover the whole period', pendT: 'Pending captains — what is needed', todo: n => `<b>${n} captain${n === 1 ? '' : 's'}</b> need action from your side (upload documents or fix data). The rest are waiting on Labby.`, cap: 'Captain', phone: 'Phone', acc: 'Account', signed: 'Signed up', stat: 'Status', next: 'Next step', none: 'None 🎉', rejT: 'Rejected captains & reasons', reason: 'Reason', top: 'Top reasons', noReason: '(no reason given)', listT: 'Full captain list', svc: 'Service', byAcc: 'By account', signL: 'Labby — Operations', signS: 'Supplier', foot: r => `Payment rule: $${r.toFixed(2)} per captain once approved by Labby.`, conf: 'Confidential — for the named supplier only', allT: 'All time', sA: 'Approved', sR: 'Rejected', noCaps: 'No captains in this period.' },
+  ar: { title: 'تقرير أداء المورّد', period: 'الفترة', gen: 'تاريخ الإصدار', prep: 'إعداد', sum: 'الملخص', brought: 'الكباتن المسجّلون', appr: 'مقبول', pend: 'قيد الانتظار', rej: 'مرفوض', rate: 'نسبة القبول', days: 'أيام العمل', pay: 'المستحقات والدفعات', earned: 'المستحق', paid: 'المدفوع لك', bal: 'الرصيد المتبقي', cyc: 'الشهر', paidOn: 'تاريخ الدفع', running: 'جارية', grace: 'قيد التجهيز', settled: 'مدفوع', calc: (n, r) => `${n} كابتن مقبول × ${r.toFixed(2)}$ لكل كابتن مقبول`, payNote: () => `الدفع شهري: يُدفع كل شهر بعد انتهائه. يُحسب الكابتن في الشهر الذي قبلته فيه Labby.`, daily: 'التسجيلات اليومية', day: 'اليوم', signups: 'تسجيلات', tot: 'المجموع', last10: 'آخر 10 أيام عمل — المجموع لكل الفترة', pendT: 'الكباتن قيد الانتظار — المطلوب', todo: n => `<b>${n} كابتن</b> يحتاجون إجراء من طرفكم (رفع المستندات أو تصحيح البيانات). البقية بانتظار Labby.`, cap: 'الكابتن', phone: 'الهاتف', acc: 'الحساب', signed: 'تاريخ التسجيل', stat: 'الحالة', next: 'الخطوة التالية', none: 'لا يوجد 🎉', rejT: 'الكباتن المرفوضون والأسباب', reason: 'السبب', top: 'أهم الأسباب', noReason: '(بدون سبب)', listT: 'قائمة الكباتن الكاملة', svc: 'الخدمة', byAcc: 'حسب الحساب', signL: 'Labby — العمليات', signS: 'المورّد', foot: r => `قاعدة الدفع: ${r.toFixed(2)}$ لكل كابتن بعد قبوله من Labby.`, conf: 'سرّي — للمورّد المذكور فقط', allT: 'كل الفترة', sA: 'مقبول', sR: 'مرفوض', noCaps: 'لا يوجد كباتن في هذه الفترة.' },
 };
 function openSupplierReport(groupName) {
   const groups = supplierGroups(); if (!groups.length) return;
