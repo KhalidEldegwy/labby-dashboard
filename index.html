@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.62 (suppliers monthly, no grace) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.63 (settings merge with DriverOps) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -778,7 +778,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.62 · Suppliers monthly</div>
+      <div class="ver" id="footer-ver">v31.5.63 · Partner portals</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -2830,6 +2830,19 @@ function mdCheck(phones, promoter, skipId, targetCycle) {
     }
     return res;
   });
+}
+// v31.5.63 — settings can also change from DriverOps (Partner Portals adds suppliers).
+// Before any save, take the live value of every key this page did NOT change, so an
+// older open tab never wipes changes made elsewhere.
+async function mergeFreshSettings() {
+  try {
+    const cur = await backendGet('settings'); const live = (cur && cur.settings) || {};
+    if (!Object.keys(live).length) return null;
+    normalizeSettingsDates(live);
+    const base = state._loadedSettings || {};
+    Object.keys(live).forEach(k => { if (JSON.stringify(state.payments[k]) === JSON.stringify(base[k])) state.payments[k] = live[k]; });
+    return live;
+  } catch (e) { return null; }
 }
 async function mdSave(mutator) {
   // Pull fresh settings so nobody else's changes are overwritten, then save
@@ -5935,6 +5948,8 @@ function renderPage5() {
     const btn = $('settings-save-btn');
     btn.disabled = true; btn.textContent = 'Checking for conflicts…';
 
+    // v31.5.63 — take others' changes on keys we didn't touch (e.g. suppliers added in DriverOps)
+    await mergeFreshSettings();
     // v31.2 — detect concurrent edits
     try {
       const cur = await backendGet('settings');
@@ -7524,11 +7539,21 @@ function renderPage8() {
   `;
 
   if (isAdmin) {
+    // v31.5.63 — change the LIVE supplier list (it can also change from DriverOps › Partner Portals)
+    const supMutate = async (fn, msg) => {
+      const live = await mergeFreshSettings();
+      if (live && live.suppliers && Array.isArray(live.suppliers.list)) state.payments.suppliers = JSON.parse(JSON.stringify(live.suppliers));
+      if (!state.payments.suppliers || !Array.isArray(state.payments.suppliers.list)) state.payments.suppliers = { ratePerApproved: supplierRate(), list: [] };
+      const err = fn(state.payments.suppliers);
+      if (err) { alert(err); renderPage8(); return; }
+      await saveSupplierConfig(msg);
+    };
     const saveSupplierConfig = async (msg) => {
       const statusEl = document.getElementById('sup-status');
       if (statusEl) { statusEl.textContent = '⏳ Saving…'; statusEl.style.color = 'var(--muted)'; }
       try {
         await backendPost({ action: 'save_settings', settings: state.payments });
+        state._loadedSettings = JSON.parse(JSON.stringify(state.payments));
         if (statusEl) { statusEl.textContent = '✓ ' + msg; statusEl.style.color = 'var(--success)'; }
         setTimeout(() => renderPage8(), 800);
       } catch (e) {
@@ -7540,8 +7565,7 @@ function renderPage8() {
     if (rateBtn) rateBtn.addEventListener('click', () => {
       const v = parseFloat(document.getElementById('sup-rate').value);
       if (isNaN(v) || v < 0) { alert('Rate must be a non-negative number'); return; }
-      state.payments.suppliers.ratePerApproved = v;
-      saveSupplierConfig('Rate saved: $' + v.toFixed(2));
+      supMutate(sp => { sp.ratePerApproved = v; }, 'Rate saved: $' + v.toFixed(2));
     });
 
     const addBtn = document.getElementById('sup-add');
@@ -7551,11 +7575,11 @@ function renderPage8() {
       const id = (idEl.value || '').trim();
       const name = (nameEl.value || '').trim();
       if (!id || !name) { alert('Both Recruiter ID and Display name are required.'); return; }
-      const list = state.payments.suppliers.list;
-      if (list.some(s => String(s.id).trim() === id)) { alert('A supplier with that ID already exists.'); return; }
       const grp = ((document.getElementById('sup-new-group') || {}).value || '').trim();
-      list.push(grp ? { id, name, group: grp } : { id, name });
-      saveSupplierConfig('Added: ' + name);
+      supMutate(sp => {
+        if (sp.list.some(s => String(s.id).trim() === id)) return 'A supplier with that ID already exists.';
+        sp.list.push(grp ? { id, name, group: grp } : { id, name });
+      }, 'Added: ' + name);
     });
 
     document.querySelectorAll('.sup-del').forEach(b => b.addEventListener('click', e => {
@@ -7563,8 +7587,8 @@ function renderPage8() {
       const s = state.payments.suppliers.list[i];
       if (!s) return;
       if (!confirm('Remove supplier "' + s.name + '" (ID: ' + s.id + ')?\n\nThey will reappear in the Promoters page next sync.')) return;
-      state.payments.suppliers.list.splice(i, 1);
-      saveSupplierConfig('Removed: ' + s.name);
+      const sid = String(s.id).trim();
+      supMutate(sp => { sp.list = sp.list.filter(x => String(x.id).trim() !== sid); }, 'Removed: ' + s.name);
     }));
   }
 
