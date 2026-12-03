@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.63 (settings merge with DriverOps) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.64 (star promoters filter) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -778,7 +778,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.63 · Partner portals</div>
+      <div class="ver" id="footer-ver">v31.5.64 · Star filter</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -2255,6 +2255,8 @@ function renderPromoterActivityMatrix() {
 
     // Hide inactive
     if (pm.hideInactive) promoters = promoters.filter(p => p.total > 0);
+    // v31.5.64 — ⭐ star (highlighted) promoters only
+    if (pm.starOnly) promoters = promoters.filter(p => isHighlightedPromoter(p.name));
 
     // Sort
     if (pm.sort === 'signups') promoters.sort((a,b) => b.total - a.total || a.name.localeCompare(b.name));
@@ -2300,6 +2302,7 @@ function renderPromoterActivityMatrix() {
         </div>
         <div class="fitem"><div class="flabel">&nbsp;</div>
           <label class="pam-cb"><input type="checkbox" id="pam-hide-inactive" ${pm.hideInactive?'checked':''}> Hide silent (0 signups in range)</label>
+          <label class="pam-cb" style="margin-left:12px"><input type="checkbox" id="pam-star-only" ${pm.starOnly?'checked':''}> ⭐ Star promoters only</label>
         </div>
         <div style="flex:1"></div>
         <button class="btn" id="pam-csv" style="background:var(--brand);color:#fff;border-color:var(--brand);height:30px">⬇ Export CSV</button>
@@ -2370,6 +2373,8 @@ function renderPromoterActivityMatrix() {
     const fromEl = document.getElementById('pam-from');
     const toEl = document.getElementById('pam-to');
     const sortEl = document.getElementById('pam-sort');
+    const starEl = document.getElementById('pam-star-only');
+    if (starEl) starEl.addEventListener('change', e => { pm.starOnly = e.target.checked; render(); });
     const hideEl = document.getElementById('pam-hide-inactive');
     if (fromEl) fromEl.addEventListener('change', e => { pm.from = e.target.value; pm.quick = ''; render(); });
     if (toEl) toEl.addEventListener('change', e => { pm.to = e.target.value; pm.quick = ''; render(); });
