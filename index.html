@@ -7,7 +7,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/litepicker.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/litepicker@2.0.12/dist/plugins/ranges.js"></script>
 <style>
-  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.64 (star promoters filter) ===== */
+  /* ===== LABBY DRIVER OPS DASHBOARD — v31.5.65 (supplier payment request) ===== */
   :root {
     --bg: #f6f3fb;
     --surface: #ffffff;
@@ -778,7 +778,7 @@
     </nav>
     <div class="sidebar-footer">
       <div class="live-row"><span class="live-dot"></span>Live from Google Sheet</div>
-      <div class="ver" id="footer-ver">v31.5.64 · Star filter</div>
+      <div class="ver" id="footer-ver">v31.5.65 · Supplier pay request</div>
       <div id="footer-user" style="font-size:10px;color:var(--sidebar-muted);margin-top:4px"></div>
     </div>
   </aside>
@@ -6884,6 +6884,7 @@ function supPaymentsPanelHtml() {
         <h3>💵 ${esc(gr.name)} — payments <span class="pmeta" style="margin-left:6px">${gr.accounts.length} account${gr.accounts.length === 1 ? '' : 's'} · $${L.rate.toFixed(2)} per approved captain · paid monthly</span></h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn sp-caps" data-g="${esc(gr.name)}">🏷 Captains — paid or not?</button>
+          <button class="btn sp-payreq" data-g="${esc(gr.name)}">📧 Payment request</button>
           <button class="btn sp-report" data-g="${esc(gr.name)}" style="background:var(--brand);color:#fff;border-color:var(--brand)">📄 Supplier report</button>
         </div>
       </div>
@@ -6921,6 +6922,7 @@ function supPaymentsBind() {
   }));
   document.querySelectorAll('.sp-pay').forEach(b => b.addEventListener('click', () => openSupplierPayModal(b.dataset.g, b.dataset.c)));
   document.querySelectorAll('.sp-caps').forEach(b => b.addEventListener('click', () => openSupplierCaptainsModal(b.dataset.g)));
+  document.querySelectorAll('.sp-payreq').forEach(b => b.addEventListener('click', () => openSupplierPayRequest(b.dataset.g)));
   document.querySelectorAll('.sp-report').forEach(b => b.addEventListener('click', () => openSupplierReport(b.dataset.g)));
 }
 function openSupplierPayModal(groupName, cycle) {
@@ -6986,6 +6988,130 @@ function openSupplierCaptainsModal(groupName) {
     $('pay-backdrop').addEventListener('click', closePayModal);
     document.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => { S.f = b.dataset.f; render(); }));
     const qi = $('sp-q'); qi.addEventListener('input', () => { S.q = qi.value; const p = qi.selectionStart; render(); const n = $('sp-q'); n.focus(); n.setSelectionRange(p, p); });
+  };
+  render();
+}
+
+/* ---- v31.5.65 — Supplier payment request (internal: email to the approver to release the payment) ---- */
+function openSupplierPayRequest(groupName) {
+  const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const lsGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const L0 = supplierLedger(groupName); if (!L0) return;
+  const months = L0.cycles.filter(c => c.earned > 0 || c.paid > 0);
+  const tagOf = c => c.kind === 'running' ? ['○ Month running', 'rc-active'] : c.kind === 'paid' ? ['✓ Paid', 'rc-paid'] : c.kind === 'partial' ? ['◐ Partly paid', 'rc-part'] : ['● Ready to pay', 'rc-ready'];
+  const S = {
+    sel: months.filter(c => c.payable).map(c => c.cycle),
+    mode: 'unpaid',
+    prep: lsGet('labby_report_prepby2', 'Khalid Eldegwy'),
+    appr: lsGet('labby_report_apprby2', 'Daniel'),
+  };
+  if (!S.sel.length && months.length) S.sel = [months[months.length - 1].cycle];
+  const TITLE = { unpaid: 'Supplier payment — approval request', paid: 'Supplier payments — paid report', all: 'Supplier payments — full statement' };
+  const BIG = { unpaid: 'TOTAL TO APPROVE', paid: 'TOTAL PAID', all: 'STILL TO PAY' };
+  const pick = () => { const L = supplierLedger(groupName); return { L, ms: L.cycles.filter(c => S.sel.includes(c.cycle)) }; };
+  const periodText = ms => ms.map(c => c.name).join(' + ') || '—';
+  const sum = (ms, f) => ms.reduce((t, c) => t + f(c), 0);
+  const emailText = () => {
+    const { L, ms } = pick(), bal = sum(ms, c => Math.max(0, c.bal)), paid = sum(ms, c => c.paid), ap = sum(ms, c => c.approved);
+    if (S.mode === 'paid') return `Subject: Supplier payment ${groupName} — ${periodText(ms)} — paid report (${money(paid)})\n\nHi ${S.appr || ''},\n\nPlease find attached the report of the payments made to the supplier ${groupName} for ${periodText(ms)}.\nTotal paid: ${money(paid)} for ${fmt(ap)} approved captains.\n\nThe PDF report and the captain list are attached.\n\nThanks,\n${S.prep}`;
+    return `Subject: Approval needed: Supplier payment ${groupName} — ${periodText(ms)} — ${money(bal)}\n\nHi ${S.appr || ''},\n\nI'd like your approval to pay the supplier ${groupName} for ${periodText(ms)}.\n\nAmount to approve: ${money(bal)}\nApproved captains: ${fmt(ap)} × $${L.rate.toFixed(2)} per approved captain\nRecruiter accounts: ${L.group.accounts.length}\n\nAttached you'll find the PDF approval report and the sheet with every approved captain included in this payment.\n\nPlease reply to confirm your approval, or let me know if you need any changes.\n\nThank you,\n${S.prep}\nDirector of Operations – Labby`;
+  };
+  const capRows = (L, ms) => { const set = new Set(ms.map(c => c.cycle)); return L.rows.filter(x => APPROVED.includes(x.r.status) && set.has(supCycleOf(x.r))).sort((a, b) => (a.r.approval_date || a.r.acquisition_date || 0) - (b.r.approval_date || b.r.acquisition_date || 0)); };
+  const render = () => {
+    const { L, ms } = pick();
+    const t = { earned: sum(ms, c => c.earned), paid: sum(ms, c => c.paid), bal: sum(ms, c => Math.max(0, c.bal)), ap: sum(ms, c => c.approved) };
+    const big = S.mode === 'paid' ? t.paid : t.bal;
+    const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const accs = L.group.accounts.map(a => ({ a, n: sum(ms, c => c.perAcc[a.id] || 0) })).filter(x => x.n);
+    const dd = d => d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—';
+    $('pay-modal-mount').innerHTML = `
+    <div class="pay-modal-backdrop" id="pay-backdrop">
+      <div class="pay-modal rc-modal" onclick="event.stopPropagation()" style="max-width:1080px;max-height:94vh;overflow-y:auto;padding:0">
+        <div class="no-print rc-top">
+          <div class="rc-head"><div><b style="font-size:16px">📧 Supplier payment request · ${esc(groupName)}</b><div class="rc-sub">Click the month(s) to include. Click again to remove. Ready-to-pay months are picked for you.</div></div>
+            <button class="btn" id="pay-cancel-btn">✕ Close</button></div>
+          <div class="rc-cards">${months.map(c => { const tg = tagOf(c); return `<button class="rc-card${S.sel.includes(c.cycle) ? ' on' : ''}" data-m="${esc(c.cycle)}">
+              <div class="rc-n">${esc(c.name)}</div><div class="rc-d">${fmt(c.approved)} approved · ${esc(c.range || '')}</div>
+              <div class="rc-a">${c.bal > 0.001 ? money(c.bal) + ' <span>to pay</span>' : '<span>nothing to pay</span>'}</div>
+              <span class="rc-tag ${tg[1]}">${tg[0]}</span></button>`; }).join('') || '<div class="rc-sub">No months with approved captains yet.</div>'}</div>
+          <div class="rc-row">
+            <span class="rc-lbl">Report:</span>
+            ${[['unpaid', '💰 Still to pay'], ['paid', '✓ Already paid'], ['all', '📋 Full statement']].map(m => `<button class="rc-chip${S.mode === m[0] ? ' on' : ''}" data-mode="${m[0]}">${m[1]}</button>`).join('')}
+          </div>
+          <div class="rc-row">
+            <span class="rc-lbl">Prepared by</span><input id="rc-prep" value="${esc(S.prep)}">
+            <span class="rc-lbl">${S.mode === 'paid' ? 'Send to' : 'Approver'}</span><input id="rc-appr" value="${esc(S.appr)}">
+            <span style="flex:1"></span>
+            <button class="btn" id="rpt-csv">📊 Excel — captain list</button>
+            <button class="btn" id="rpt-copy">📧 Copy email text</button>
+            <button class="btn" id="rpt-print" style="background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700">🖨 Download PDF</button>
+          </div>
+        </div>
+        <div class="report-doc" id="rpt-doc">
+          ${!ms.length ? '<div class="rbox" style="text-align:center;color:#9b8fb0;padding:30px">Click a month above.</div>' : `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #581189;padding-bottom:12px;margin-bottom:16px">
+            <div><div style="font-weight:900;color:#581189;font-size:24px;letter-spacing:-.5px">labby</div>
+              <h1 style="margin:2px 0 0">${TITLE[S.mode]}</h1>
+              <div class="rsub" style="margin:2px 0 0">Supplier <b style="color:#1F1A26">${esc(groupName)}</b> · ${esc(periodText(ms))} · Prepared by ${esc(S.prep)} · ${today}</div></div>
+            <div class="rsub" style="text-align:right;margin:0">Syria · Driver Operations${S.appr ? `<br>${S.mode === 'paid' ? 'For' : 'For approval by'} <b style="color:#1F1A26">${esc(S.appr)}</b>` : ''}</div>
+          </div>
+          <div class="rtotal" style="${S.mode === 'paid' ? 'background:#15803D' : ''}">
+            <div><div class="lbl">${BIG[S.mode]}</div><div style="font-size:11px;opacity:.85;margin-top:2px">${esc(groupName)} · ${fmt(t.ap)} approved captain${t.ap === 1 ? '' : 's'} · ${ms.length} month${ms.length === 1 ? '' : 's'}</div></div>
+            <div class="amt">${money(big)}</div>
+          </div>
+          <div class="rc-kpis">
+            <div><b>${fmt(t.ap)}</b><span>approved captains</span></div>
+            <div><b>$${L.rate.toFixed(2)}</b><span>per approved captain</span></div>
+            <div><b>${money(t.earned)}</b><span>total earned</span></div>
+            <div><b>${money(t.paid)}</b><span>already paid</span></div>
+          </div>
+          <div class="rbox" style="padding:14px 10px"><h3 style="padding:0 6px">Per month</h3>
+            <table class="rtbl"><thead><tr><th>Month</th><th>Dates</th><th class="num">Approved</th><th class="num">Rate</th><th class="num">Earned</th><th class="num">Paid</th><th>Paid on</th><th class="num">${S.mode === 'paid' ? 'Left' : 'To pay'}</th></tr></thead>
+            <tbody>${ms.map(c => { const last = c.pays.length ? new Date(c.pays[c.pays.length - 1].at) : null; return `<tr><td class="name">${esc(c.name)}${c.kind === 'running' ? ' <span style="font-size:9px;color:#B8600B">(running)</span>' : ''}</td><td style="font-size:10px;color:#6b7280">${esc(c.range || '')}</td>
+              <td class="num">${fmt(c.approved)}</td><td class="num">$${L.rate.toFixed(2)}</td><td class="num" style="font-weight:600">${money(c.earned)}</td>
+              <td class="num" style="color:${S.mode === 'paid' ? '#15803D;font-weight:700' : '#6b7280'}">${money(c.paid)}</td><td style="font-size:10px">${last && !isNaN(last) ? dd(last) : '—'}</td>
+              <td class="num" style="color:#581189;font-weight:700">${money(Math.max(0, c.bal))}</td></tr>`; }).join('')}
+              <tr class="rt-total"><td colspan="2" style="text-align:right">TOTAL</td><td class="num">${fmt(t.ap)}</td><td></td><td class="num">${money(t.earned)}</td><td class="num">${money(t.paid)}</td><td></td><td class="num">${money(t.bal)}</td></tr></tbody></table>
+          </div>
+          ${accs.length > 1 ? `<div class="rbox" style="padding:14px 10px"><h3 style="padding:0 6px">Per recruiter account</h3>
+            <table class="rtbl"><thead><tr><th>#</th><th>Account</th><th>Recruiter ID</th><th class="num">Approved</th><th class="num">Earned</th></tr></thead>
+            <tbody>${accs.map((x, i) => `<tr><td>${i + 1}</td><td class="name">${esc(x.a.name)}</td><td class="rid">${esc(x.a.id)}</td><td class="num">${fmt(x.n)}</td><td class="num">${money(x.n * L.rate)}</td></tr>`).join('')}
+            <tr class="rt-total"><td colspan="3" style="text-align:right">TOTAL</td><td class="num">${fmt(t.ap)}</td><td class="num">${money(t.earned)}</td></tr></tbody></table></div>` : ''}
+          <div class="rbox" style="font-size:11px;color:#4b4558;line-height:1.7"><h3>Payment rule</h3>
+            Flat <b>$${L.rate.toFixed(2)}</b> per captain once approved by Labby · paid <b>monthly</b> · a captain counts in the month he was approved · no grace or other conditions.</div>
+          <div class="rsig" style="grid-template-columns:1fr 1fr 1fr">
+            <div class="box"><div class="lbl">Prepared by</div><div class="val">${esc(S.prep)}<div style="font-weight:400;font-size:11px;color:#6b7280">Director of Operations</div></div></div>
+            <div class="box"><div class="lbl">${S.mode === 'paid' ? 'Paid by (Treasury)' : 'Approved by'}</div><div class="val">${S.mode === 'paid' ? '&nbsp;' : esc(S.appr || '')}</div></div>
+            <div class="box"><div class="lbl">Date</div><div class="val">&nbsp;</div></div>
+          </div>`}
+        </div>
+      </div>
+    </div>`;
+    $('pay-cancel-btn').addEventListener('click', closePayModal);
+    $('pay-backdrop').addEventListener('click', closePayModal);
+    document.querySelectorAll('.rc-card[data-m]').forEach(b => b.addEventListener('click', () => { const m = b.dataset.m; S.sel = S.sel.includes(m) ? S.sel.filter(x => x !== m) : S.sel.concat([m]); render(); }));
+    document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { S.mode = b.dataset.mode; render(); }));
+    const keep = (id, key, prop) => $(id).addEventListener('change', e => { S[prop] = e.target.value.trim(); lsSet(key, S[prop]); render(); });
+    keep('rc-prep', 'labby_report_prepby2', 'prep'); keep('rc-appr', 'labby_report_apprby2', 'appr');
+    $('rpt-print').addEventListener('click', () => { if (!S.sel.length) { alert('Click a month first.'); return; } window.print(); });
+    $('rpt-csv').addEventListener('click', () => {
+      const { L, ms } = pick(), rs = capRows(L, ms);
+      const out = [['#', 'Supplier', 'Account', 'Recruiter ID', 'Captain phone', 'Captain ID', 'Signed up', 'Approved on', 'Month', 'Amount ($)']];
+      rs.forEach((x, i) => out.push([i + 1, groupName, x.acc.name, x.acc.id, x.r.phone || '', x.r.captain_id || '', x.r.acquisition_date ? fmtDate(x.r.acquisition_date) : '', x.r.approval_date ? fmtDate(x.r.approval_date) : '', supMonthName(supCycleOf(x.r)), L.rate.toFixed(2)]));
+      out.push(['', '', '', '', '', '', '', '', 'TOTAL EARNED', (rs.length * L.rate).toFixed(2)]);
+      out.push(['', '', '', '', '', '', '', '', 'ALREADY PAID', sum(ms, c => c.paid).toFixed(2)]);
+      out.push(['', '', '', '', '', '', '', '', 'TO PAY', sum(ms, c => Math.max(0, c.bal)).toFixed(2)]);
+      const csv = out.map(row => row.map(c => { const v = String(c == null ? '' : c); return /[,"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'labby-supplier-payment-' + groupName + '-' + (S.sel.join('+') || 'none') + '-' + fmtDate(new Date()) + '.csv';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    });
+    $('rpt-copy').addEventListener('click', async () => {
+      const txt = emailText();
+      try { await navigator.clipboard.writeText(txt); const b = $('rpt-copy'); b.textContent = '✓ Copied'; setTimeout(() => { if ($('rpt-copy')) $('rpt-copy').textContent = '📧 Copy email text'; }, 1500); }
+      catch (e) { window.prompt('Copy this email text:', txt); }
+    });
   };
   render();
 }
